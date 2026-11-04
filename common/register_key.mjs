@@ -6,7 +6,7 @@
 //   node register_key.mjs answer --phone <p> --answer <非负整数>
 //     提交答案；答对即申请发码。退出 0=已发短信；3=答错换题（JSON 带新 question，需再答）；
 //     2=转人工接手；4=发送结果未确认（不重发）；1=失败。
-//   node register_key.mjs register --phone <p> --vcode <c> [--type <t>]（默认不传） [--organ ..] [--name ..] [--channel ..] [--source ..] [--password ..] [--new-key] [--no-persist]
+//   node register_key.mjs register --phone <p> --vcode <c> [--organ ..] [--name ..] [--channel ..] [--source ..] [--password ..] [--new-key] [--no-persist]
 //     可能返回 pending:true（账号已创建、密钥资源准备中）——非错误，稍后同参数重试一次。
 //   node register_key.mjs save-key     # 把 MCP create_api_key 拿到的密钥落盘（stdin 优先，或 --api-key）
 //   node register_key.mjs persist      # 事后补持久化：从环境变量（或 --api-key）读 Key 写入专用配置文件
@@ -754,8 +754,7 @@ async function main() {
       phone: a.phone,
       vcode: a.vcode,
       password: a.password && a.password !== true ? a.password : genPassword(),
-      // type 默认不传（接口可选；如平台后续要求可经 --type 显式传入）
-      ...(a.type && a.type !== true ? { type: a.type } : {}),
+      // 注册请求不携带 type（服务端参数校验层不读取该值，Key 为通用 Key）
       organ: a.organ && a.organ !== true ? a.organ : "个人",
       name: a.name && a.name !== true ? a.name : "用户",
       apiKeyName: a["apikey-name"] && a["apikey-name"] !== true ? a["apikey-name"] : "agent-key",

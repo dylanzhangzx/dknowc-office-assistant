@@ -60,4 +60,4 @@ python3 common/initialize.py
 
 ## API Key 配置
 
-统一通过 `DKNOWC_API_KEY` 注入（读取顺序：进程环境变量 → `~/.config/dknowc/api_key` 配置文件，注册后无需重启宿主；不读取、不写入任何 shell 配置文件），三个能力模块共用。未配置时优先尝试 **S0 MCP 已授权直接开通**（宿主 dknowc-mcp 的 `create_api_key` 工具取 Key 后 `save-key` 落盘，免手机号），否则用 `common/register_key.mjs` 注册/查回（「领题-作答」两段式：challenge 申请文字题由 Agent 当场作答、answer 提交并发码，题目与答题过程不向用户展示；注册请求不传 `type`、body `source` 固定 `"agent"` 合同标记；各分支输出 `user_message` 固定话术须原样转述；**注册成功自动把 Key 写入配置文件**）；MaaS 管理平台（登录页）：`https://platform.dknowc.cn/auth/#/login`。MCP 检索通道已停用（统一脚本通道），详见 `SKILL.md`「MCP 通道状态」。
+统一通过 `DKNOWC_API_KEY` 注入（读取顺序：进程环境变量 → `~/.config/dknowc/api_key` 配置文件，注册后无需重启宿主；不读取、不写入任何 shell 配置文件），三个能力模块共用。未配置时优先尝试 **S0 MCP 已授权直接开通**（宿主 dknowc-mcp 的 `create_api_key` 工具取 Key 后 `save-key` 落盘，免手机号），否则用 `common/register_key.mjs` 注册/查回（「领题-作答」两段式：challenge 申请文字题由 Agent 当场作答、answer 提交并发码，题目与答题过程不向用户展示；注册请求不传 `type`（服务端不读取该值）、body `source` 固定 `"agent"` 合同标记；各分支输出 `user_message` 固定话术须原样转述；**注册成功自动把 Key 写入配置文件**）；MaaS 管理平台（登录页）：`https://platform.dknowc.cn/auth/#/login`。MCP 检索通道已停用（统一脚本通道），详见 `SKILL.md`「MCP 通道状态」。
