@@ -7,7 +7,7 @@ description: "深知晓办公助手，是由北京彩智科技有限公司旗下
 description_zh: "深知晓办公助手，是由北京彩智科技有限公司旗下“深知可信智能”提供的综合办公助手，统一覆盖公文写作、可信检索、PPT 生成三大类办公场景，并可持续扩展更多能力。公文写作能力按公文国家标准支持通知、请示、报告、函、复函、批复、会议纪要、通报、通告、公告、意见、方案、总结、管理办法、汇报材料、发言稿、讲话稿、调研报告、经验材料等常见文种和工作材料，正式交付生成 Word 文档，用户明确要求时生成红头文件；可信检索能力用于权威材料检索、政策调研、城市政策对比、补贴与税惠材料核验、合规依据核验和深度搜索，交付直接答案与单文件产出物 HTML（正文／溯源核验报告／知识专库 三页切换，可导出正文 Markdown 与 PDF），数据图表并入同一份报告（离线 ECharts）；PPT 生成能力采用约束 SVG → 原生 DrawingML 编译架构，主 Agent 逐页手写 SVG、确定性编译器导出真实可编辑的原生 PowerPoint，内置党政简洁、数据图表、商务汇报、庄重典雅、培训课件 5 种风格预设，支持 16:9、4:3、小红书、朋友圈、竖版故事、A4 等 8 种画布规格。本技能全部事实素材都通过深知可信智能的权威文件库检索，可溯源到权威部门发布的规范性文件。"
 description_en: "dknowc office assistant is a comprehensive office-assistant Skill provided by dknowc Trusted Intelligence under Beijing Caizhi Technology Co., Ltd. It unifies official-document writing, trusted retrieval, and native PPT generation in one Skill, with an extensible architecture for future capabilities. It supports drafting, rewriting, polishing, reviewing and generating structured workplace documents (including Word and red-head output); answering policy/regulation/government-service questions with citation markers and clickable provenance HTML; retrieving authoritative materials with deliverable of a direct answer plus a single-file three-page HTML artifact (body / provenance verification report / knowledge library, exportable as Markdown or PDF); plus native PPT generation through constrained-SVG-to-DrawingML compilation with multiple built-in styles (gov-simple, gov-data, business, formal, training) and eight canvas formats."
 category: "通用办公"
-version: "1.6.3"
+version: "1.6.4"
 author: "彩智科技"
 permissions:
   network:
@@ -41,11 +41,21 @@ secrets:
 
 | 能力 | 模块路径 | 核心脚本 | 使用的接口 | 主要交付物 | 典型触发场景 |
 | --- | --- | --- | --- | --- | --- |
-| 公文写作 | `doc-writer/` | `outline_reference.py`、`deep_query.py`、`dkag_search.py`、`format_document.py`、`template_generator.py`、`source_note_html.py` | 范文大纲、深知搜索 | Word（可选红头）+ 产出物 HTML（正文／溯源核验报告／知识专库 三页） | 起草、改写、润色、审查、总结、方案、讲话稿等文种任务 |
-| 可信检索 | `searching/` | `trusted_search.py`、`deep_query.py`、`deep_convert.py`、`merge_search_results.py`、`chart_embed.py` | 可信搜索、深度搜索 | 直接答案 + 单文件产出物 HTML（正文／溯源核验报告／知识专库 三页，图表并入其中） | 查依据、找材料、政策调研、城市对比、补贴核验、深度分析、政策问答 |
-| PPT 生成 | `ppt-assistant/` | `svg_to_pptx.py`、`svg_quality_checker.py`、`trusted_search.py`、`render_trace_html.py` | 深知可信搜索（素材层）+ 本地 SVG→DrawingML 编译 | 原生可编辑 .pptx + 双版可信核验报告 | 汇报/宣讲/培训/数据 PPT，从需求直接生成或从已有材料提炼 |
+| 公文写作 | `doc-writer/` | `outline_reference.py`、`deep_query.py`、`dkag_search.py`、`format_document.py`、`format_check.py`、`template_generator.py`、`source_note_html.py` | 范文大纲、深知搜索 | Word（可选红头）+ 产出物 HTML（正文／溯源核验报告／知识专库 三页） | 起草、改写、润色、审查、总结、方案、讲话稿等文种任务 |
+| 可信检索 | `searching/` | `trusted_search.py`、`deep_query.py`、`deep_convert.py`、`websearch_convert.py`、`merge_search_results.py`、`render_gate.py` | 可信搜索、深度搜索 | 直接答案 + 单文件产出物 HTML（正文／溯源核验报告／知识专库 三页，图表并入其中） | 查依据、找材料、政策调研、城市对比、补贴核验、深度分析、政策问答 |
+| PPT 生成 | `ppt-assistant/` | `svg_to_pptx.py`、`svg_quality_checker.py`、`trusted_search.py`、`build_trace_input.py`、`merge_search_results.py`、`pptx_to_svg/` | 深知可信搜索（素材层）+ 本地 SVG→DrawingML 编译 | 原生可编辑 .pptx + 双版可信核验报告 | 汇报/宣讲/培训/数据 PPT，从需求直接生成或从已有材料提炼 |
 
 > **未来能力登记区**：新增能力时，在此表增加一行，并新增与三模块平级的能力模块子目录。
+
+## 渲染内核（单副本，勿改）
+
+三个能力的溯源核验报告统一由**上游「溯源核验报告生成器」1.0.3 内核单副本**渲染，位于 `common/trace-report/`：
+
+- `common/trace-report/scripts/`：`render_trace_html.py`、`build_report_input.py`、`trust_digest.py`、`chart_embed.py`、`run_paths.py` —— **5 个脚本与上游 1.0.3 逐字节一致，不得手改**（内核不 fork；缺口按治理约定反馈上游，出新版后按版本继承）。
+- `common/trace-report/resources/`：离线 ECharts 与许可声明（图表内嵌用）。
+- 各模块只维护自己的配置：`doc-writer/config/trace_report.config.json`、`searching/config/trace_report.config.json`、`ppt-assistant/config/trace_report.outline.json`（提纲版）、`ppt-assistant/config/trace_report.final.json`（成稿版）。
+- 1.0.3 契约：两轨验收（结构核验 ∧ AI 验收，任一不过不出 HTML）；`agent_track.require_complete` 默认 true，自检缺失/缺项一律拦截（退出码 15）；PPT 按阶段声明 `required_labels`（提纲四项 / 成稿五项）；证据与引用角标严格按材料集合判定；退出码 10–15 细分（不再笼统 exit 1）。
+- 调用方式：业务脚本按 `Path(__file__).resolve().parents[2] / "common/trace-report/scripts"` 注入 `sys.path` 后 import；命令行渲染直接执行 `{skillDir}/common/trace-report/scripts/render_trace_html.py --config <本模块配置>`；检索侧统一经 `searching/scripts/render_gate.py` 包装调用（成功才打 `[GATE-PASS] render_gate`）。
 
 ## 启动初始化
 
@@ -132,29 +142,29 @@ node {skillDir}/common/register_key.mjs register --phone <手机号> --vcode <�
 
 ## 能力一：公文写作
 
-模块路径：`doc-writer/`（v3.9.4）。任务详情与规则见 `doc-writer/reference/task_router.md`、`search_policy.md`、`output_guide.md`、`revision_workflow.md`；素材管线（分类/研究资料/溯源 JSON 契约）见 `materials_pipeline.md`、`research_notes.md`、`material_usage_guidance.md`；正文写作与文种写法见 `writing_rules.md`、`genre_writing_notes.md`、`fact_discipline.md`；全局工作原则（环境/交付纪律）见 `working_principles.md`。
+模块路径：`doc-writer/`（v3.9.15）。任务路由、交付工作流与注册引导见 `doc-writer/reference/task_router.md`；检索策略与素材管线（分类/研究资料/溯源 JSON 契约）见 `doc-writer/reference/search_policy.md`；正文写作、语言纪律与文种写法见 `doc-writer/reference/writing_rules.md`；文种标准（法定公文 / 事务与综合文种）见 `doc-writer/reference/standards/shiwu_wenshu.md`。
 
 ### 流程要点
 
 1. **任务路由**：先读 `doc-writer/reference/task_router.md` 判断简单/常规/复杂/高风险任务。
 2. **范文大纲**：正式写作需求进入搜索或正文生成前，优先调用 `doc-writer/scripts/outline_reference.py "用户写作需求" --output outline_任务名.json`（用完整原始表述，脚本通道需 Key）；`outline_available=true` 时向用户展示「建议大纲 + 搜索建议」并等待确认，`false` 时忽略该能力按原流程继续；范文全文提取用 `extract_reference.py`（`--full` 召回后按标题精确匹配）。
-3. **素材检索**：需要政策依据/数据/案例时才搜索，逻辑遵循 `doc-writer/reference/search_policy.md`（**统一走脚本通道需 Key，两阶段执行**：首轮用 `deep_query.py` 做深度搜索广度召回——返回 JSON 落盘后经 `deep_convert.py` 转换；补搜用 `dkag_search.py` 做可信搜索精准补强——V2 接口起可信路带文章级「发文字号」，深度产物文号为部分覆盖、政策依据型仍按缺口补搜）：设计搜索方案（覆盖政策依据/数据支撑/参考案例，表述参考不单列；query 句式「对象（含地域、时间限定）的关注方向」——政策路写「…政策」、数据路写「…发展情况」、案例路写「…做法」，同一路内不叠加多维限定，**禁止类目关键词堆砌与括号列举具体信息需求**；补搜 query 求精度带时间+地域+对象精确限定；已知目标文件名时直接用标题原文）→ 展示方案并等用户确认（不出现脚本参数名，方案展示每条 query 原文）→ 确认后执行（同方案多路**默认并行**：每路独立 `--output` 与 `--purpose`，单批不超过 4 路，单次调用内后台并行、`wait` 全部结束后逐路检查结果；**每路返回后立即单独落盘并校验，未落盘校验通过前不得发起下一路，禁止把结果攒在对话里统一落盘**——宿主对工具结果有清理机制，延迟落盘会过期无法读取；失败路单独串行重试一次；任意一路额度用尽即整批停止；平台明显限流〔多路同时报错〕时回退逐路串行）→ 素材四分类整理 → **研究型与综合长篇文种生成研究资料**（两阶段：分类自检时出初版——核心事实总表＋数据与口径表，口径缺口「未给出／未确认／多口径未裁决」驱动数据与案例类补搜；用户确认素材清单后按正文预定章节组织定稿，角标与清单序号一致），落盘 `official-docs/input/标题_研究资料.md`，规范见 `doc-writer/reference/research_notes.md`——`check_materials.py` 对研究型文种缺研究资料文件直接拒绝通过。方案边界内的缺口补搜自动执行（研究型文种以关键事实闭环为目标持续补搜，不设次数上限），越界（新地域、换通道）先向用户确认；异常时停止并请用户确认下一步。文种/题材写法需要范文参考时（不常见综合文稿、用户初次尝试的文种、官方材料缺可借鉴行文结构），在方案中**主动列入「文风体例参考」一路**（`--search-channel webSearch`，全网非官方材料，只学结构句式、不搬内容，不进正文事实层与溯源报告；该路材料在报告中自动标注「非官方来源」；政策依据与数据严禁使用该通道），无需等用户提出。
-4. **写作**：按 `writing_rules.md` 组织正文（标题/结构/段落/自检）与 `genre_writing_notes.md` 的文种写法要点，按文种读取 `doc-writer/reference/standards/` 对应标准；生成正文前按 `fact_discipline.md` 约束事实边界；长篇材料另读 `99_expressions.md` 并按 `anti_ai_patterns.md` 做语言复核；素材进入正文按 `material_usage_guidance.md`；**正文文号只认材料清单 `发文字号` 字段，字段为空时只写文件全称、不得从段落正文提取**（`check_materials.py` 拦截）；研究型与综合长篇文种**正文基于研究资料定稿写作**（不边写边从原文摘录里捞取）。**篇幅锚点**：正文目标 3500–5000 字（素材充分取上限、不足如实精简），每章 ≥3 段、二级要点 ≥120 字、问题与建议章每条按「依据角标＋动作＋抓手」组织且 ≥100 字——扩充只落在已召回事实上，不新增形容词。正文不加引用角标，溯源信息独立成页（产出物 HTML 的溯源核验报告页）。
-5. **审查**：执行过搜索、请示/复函/政策依据型报告、长篇材料、用户要求 Word/红头/明确要求检查时，按 `review_checklist.md` 审查；可选用 `prose_lint.py` 做语言质检。
-6. **交付**：命中公文范式默认交付 `.docx`（正文先写入 `doc-writer/official-docs/input/` 临时文件再调 `format_document.py official-docs/input/xxx.txt`）；仅用户明确要求红头时调 `template_generator.py`；普通 Word 末尾保留 `【AI生成提示】内容由AI生成，内容仅供参考。`；不支持 PDF 自动生成。**本次任务执行过深知搜索时另行生成产出物 HTML**：先用 `build_trace_json.py` 从「素材清单＋带角标正文」装配溯源 JSON 到 `official-docs/input/标题_溯源核验报告.json`，再用 `check_materials.py` 校验（来源可回溯、字段完整、角标一一对应、未引用召回材料非空），通过后由 `source_note_html.py` 输出三页产出物 HTML（文件名按用户需求确定，正文＋溯源核验报告＋知识专库）。正文页只放干净正式内容（不带角标，与 Word 正文一致），核验内容只在溯源核验报告页；链接原样进报告（2026-10-08 起不再做活性探测、生成过程不发网络请求；无源网址的材料以接口存档快照作回看入口，policyFiles 发文字号自动上卡展示）。**正文缺 `[n]` 角标时脚本拒绝生成并报错**，须修 JSON 后重跑，不得手写 HTML。
+3. **素材检索**：需要政策依据/数据/案例时才搜索，逻辑遵循 `doc-writer/reference/search_policy.md`（**统一走脚本通道需 Key，两阶段执行**：首轮用 `deep_query.py` 做深度搜索广度召回——返回 JSON 落盘后经 `deep_convert.py` 转换；补搜用 `dkag_search.py` 做可信搜索精准补强——V2 接口起可信路带文章级「发文字号」，深度产物文号为部分覆盖、政策依据型仍按缺口补搜）：设计搜索方案（覆盖政策依据/数据支撑/参考案例，表述参考不单列；query 句式「对象（含地域、时间限定）的关注方向」——政策路写「…政策」、数据路写「…发展情况」、案例路写「…做法」，同一路内不叠加多维限定，**禁止类目关键词堆砌与括号列举具体信息需求**；补搜 query 求精度带时间+地域+对象精确限定；已知目标文件名时直接用标题原文）→ 展示方案并等用户确认（不出现脚本参数名，方案展示每条 query 原文）→ 确认后执行（同方案多路**默认并行**：每路独立 `--output` 与 `--purpose`，单批不超过 4 路，单次调用内后台并行、`wait` 全部结束后逐路检查结果；**每路返回后立即单独落盘并校验，未落盘校验通过前不得发起下一路，禁止把结果攒在对话里统一落盘**——宿主对工具结果有清理机制，延迟落盘会过期无法读取；失败路单独串行重试一次；任意一路额度用尽即整批停止；平台明显限流〔多路同时报错〕时回退逐路串行）→ 素材四分类整理 → **研究型与综合长篇文种生成研究资料**（两阶段：分类自检时出初版——核心事实总表＋数据与口径表，口径缺口「未给出／未确认／多口径未裁决」驱动数据与案例类补搜；用户确认素材清单后按正文预定章节组织定稿，角标与清单序号一致），落盘 `official-docs/input/标题_研究资料.md`，规范见 `doc-writer/reference/search_policy.md`——`check_materials.py` 对研究型文种缺研究资料文件直接拒绝通过。方案边界内的缺口补搜自动执行（研究型文种以关键事实闭环为目标持续补搜，不设次数上限），越界（新地域、换通道）先向用户确认；异常时停止并请用户确认下一步。文种/题材写法需要范文参考时（不常见综合文稿、用户初次尝试的文种、官方材料缺可借鉴行文结构），在方案中**主动列入「文风体例参考」一路**（`--search-channel webSearch`，全网非官方材料，只学结构句式、不搬内容，不进正文事实层与溯源报告；该路材料在报告中自动标注「非官方来源」；政策依据与数据严禁使用该通道），无需等用户提出。
+4. **写作**：按 `writing_rules.md` 组织正文（标题/结构/段落/自检）与 `writing_rules.md` 的文种写法要点，按文种读取 `doc-writer/reference/standards/` 对应标准；生成正文前按 `writing_rules.md` 约束事实边界；长篇材料另读 `shiwu_wenshu.md` 并按 `writing_rules.md` 做语言复核；素材进入正文按 `search_policy.md`；**正文文号只认材料清单 `发文字号` 字段，字段为空时只写文件全称、不得从段落正文提取**（`check_materials.py` 拦截）；研究型与综合长篇文种**正文基于研究资料定稿写作**（不边写边从原文摘录里捞取）。**篇幅锚点**：正文目标 3500–5000 字（素材充分取上限、不足如实精简），每章 ≥3 段、二级要点 ≥120 字、问题与建议章每条按「依据角标＋动作＋抓手」组织且 ≥100 字——扩充只落在已召回事实上，不新增形容词。正文不加引用角标，溯源信息独立成页（产出物 HTML 的溯源核验报告页）。
+5. **审查**：执行过搜索、请示/复函/政策依据型报告、长篇材料、用户要求 Word/红头/明确要求检查时，按 `task_router.md` 审查；可选用 `prose_lint.py` 做语言质检。
+6. **交付**：交付前先跑 `format_check.py`（国标格式硬校验，判据＝退出码 0 且输出 `[FORMAT-PASS]`）——命中公文范式默认交付 `.docx`（正文先写入 `doc-writer/official-docs/input/` 临时文件再调 `format_document.py official-docs/input/xxx.txt`）；仅用户明确要求红头时调 `template_generator.py`；普通 Word 末尾保留 `【AI生成提示】内容由AI生成，内容仅供参考。`；不支持 PDF 自动生成。**本次任务执行过深知搜索时另行生成产出物 HTML**：先用 `build_trace_json.py` 从「素材清单＋带角标正文」装配溯源 JSON 到 `official-docs/input/标题_溯源核验报告.json`，再用 `check_materials.py` 校验（来源可回溯、字段完整、角标一一对应、未引用召回材料非空），通过后由 `source_note_html.py` 输出三页产出物 HTML（文件名按用户需求确定，正文＋溯源核验报告＋知识专库）。正文页只放干净正式内容（不带角标，与 Word 正文一致），核验内容只在溯源核验报告页；链接原样进报告（生成过程不做链接活性探测、不发网络请求；无源网址的材料以接口存档快照作回看入口，policyFiles 发文字号自动上卡展示）。**正文缺 `[n]` 角标时脚本拒绝生成并报错**，须修 JSON 后重跑，不得手写 HTML。
 7. **本地记忆（可选）**：用户明确要求保存素材或偏好时，用 `doc-writer/scripts/local_memory.py` 的 `kb`（素材库）/`pref`（写作偏好）子命令管理，仅本机生效、不随包分发。
 
 ## 能力二：可信检索
 
-模块路径：`searching/`（v1.6.2，V2 接口）。**检索按复杂度分级，先数对象**：只有 1 个对象/地域（含「北京有哪些租房补贴政策」「怎么申请」「条件是什么」这类单地域枚举、单点事实、单政策解读）→ `searching/scripts/trusted_search.py` 可信搜索；≥2 个对象/地域要放在一起对比并列、或跨地域跨层级聚合、或用户明确表达深度意图（「深度搜索／全面／系统／完整方案」）→ `searching/scripts/deep_query.py` 深度搜索（query 直接用用户原始问题、不传 `--area`），拿不准时先走可信搜索。政策问答类问题也由本域承接（原可信咨询能力 v1.4.0 起移除）；MCP 检索通道已停用（统一脚本通道）。
+模块路径：`searching/`（v1.8.5；深度搜索 V2，老 v3 仅作失败回退）。**检索按复杂度分级，先数对象**：只有 1 个对象/地域（含「北京有哪些租房补贴政策」「怎么申请」「条件是什么」这类单地域枚举、单点事实、单政策解读）→ `searching/scripts/trusted_search.py` 可信搜索；≥2 个对象/地域要放在一起对比并列、或跨地域跨层级聚合、或用户明确表达深度意图（「深度搜索／全面／系统／完整方案」）→ `searching/scripts/deep_query.py` 深度搜索（query 直接用用户原始问题、不传 `--area`），拿不准时先走可信搜索。政策问答类问题也由本域承接（原可信咨询能力 v1.4.0 起移除）；MCP 检索通道已停用（统一脚本通道）。
 
-标准工作流：初始化门禁 → 判断追问（缺会改变结论的关键变量先问，否则先搜索）→ 检索（按分级选通道；深度搜索原始产物**必须先经 `deep_convert.py` 转成通用形态**，多路结果用 `merge_search_results.py --input …` 合并——合并产物每篇材料带 `编号`，答案角标 `[n]` 的 n 就是该编号，**禁止手工合并、禁止用某一路内部相对序号**）→ **先整理研究资料、后动笔**（生成 `official-docs/search-results/research_notes.md`：核心事实总表＋数据与口径表；口径表缺口即定向补搜目标，补搜后回填，仍缺的才进「待确认」；关键结论须能在表中逐行找到对应）→ 综合答案（关键结论挂真实 `[数字]` 角标、**边写边标**，存 `dknowc_search_answer.txt`；首行为成稿标题、章节用 markdown 标题行）→ 自检写入 `dknowc_search_selfcheck.json`（**只允许五键**：`fact_basis`／`binding`／`consistency`／`freshness`／`no_gap`，每项写 `通过：<说明>` 或 `未通过：<原因>`）→ 生成单文件产出物 HTML（`render_trace_html.py --answer-file --self-check-file --charts-json <图表JSON> --question "<用户原话>" --research-notes-file official-docs/search-results/research_notes.md`；生成了研究资料时**必须传** `--research-notes-file`，`--question` 必须传用户原话）→ 交付（`searching/scripts/deliver_outputs.py`，见交付纪律）→ 回复用户（直接答案＋产出物 HTML 路径）。
+标准工作流：初始化门禁 → 判断追问（缺会改变结论的关键变量先问，否则先搜索）→ 检索（按分级选通道；**三阶段降级链**：库内检索 → 库内不足时 `--search-channel webSearch` 可信联网 → 仍不足时宿主 WebSearch 结果经 `websearch_convert.py` 转换、`merge_search_results.py` 合并进同一材料池；外部材料逐条标「非官方来源」，不单独支撑已核验核心结论；深度搜索原始产物**必须先经 `deep_convert.py` 转成通用形态**，多路结果用 `merge_search_results.py --input …` 合并——合并产物每篇材料带 `编号`，答案角标 `[n]` 的 n 就是该编号，**禁止手工合并、禁止用某一路内部相对序号**）→ **先整理研究资料、后动笔**（生成 `official-docs/search-results/research_notes.md`：核心事实总表＋数据与口径表；口径表缺口即定向补搜目标，补搜后回填，仍缺的才进「待确认」；关键结论须能在表中逐行找到对应）→ 综合答案（关键结论挂真实 `[数字]` 角标、**边写边标**，存 `dknowc_search_answer.txt`；首行为成稿标题、章节用 markdown 标题行）→ 自检写入 `dknowc_search_selfcheck.json`（**只允许五键**：`fact_basis`／`binding`／`consistency`／`freshness`／`no_gap`，每项写 `通过：<说明>` 或 `未通过：<原因>`）→ 生成单文件产出物 HTML（`searching/scripts/render_gate.py` 包装内核渲染：`python3 searching/scripts/render_gate.py "$RUN/input.json" --run "$RUN" --config searching/config/trace_report.config.json`；底稿走 `build_trace_input.py` / `build_report_input.py`；`--question` 必须传用户原话，`--research-notes-file` 在研究资料存在时必传）→ 交付（`searching/scripts/deliver_outputs.py`，见交付纪律）→ 回复用户（直接答案＋产出物 HTML 路径）。
 
-红线：`query` 聚焦单一目的、`eff_time` 只传一个时间值、`service_area` 只传一个地域、**V2 `searchType` 单值必填（默认 `policy`；办事/流程类补 `govSite` 路，两路各自单值并行后再合并，混传直接报错）**，可信路参数定档 4 段/18000 字；引用政策文件**优先选发文版条目**（带文号、带存档快照、权威门户源网址者优先；不确定是否同一文件时不得猜测挂文号）；不得伪造／误配／泛配角标；**本次任务只交付那一份 HTML**——图表并入其中，不另出 Markdown／PDF 文件（正文 Markdown 与 PDF 由用户在 HTML 顶栏「导出」自助导出；`--clean-md-output` 已移除，`--skip-link-check` 为兼容保留的 no-op），同题重跑自动 `_v2` 另存、旧版保留；用户明确说「不要 HTML／文件」才跳过文件交付。产出物 HTML 为**三页**（正文（去索引）／溯源核验报告（默认页：AI 自验收过程条按接口通道拆分计数、并展示每路补搜增量「新增 N 篇 · 补充 K 段」、五项核验单、带角标正文；联网路召回的非权威材料自动打「非官方来源」徽标、不与权威材料混排）／知识专库（检索分组 tabs ＋ 已引用/未引用筛选，含未引用召回））；报告必须以**「核验完成」状态**交付——可修复问题（角标未绑定、缺摘录、自检未记录、结构不符）一律先修后重渲，仅不可抗力缺口（接口确未返回源网址）允许温和提示；生成前硬校验拒绝无角标报告。`trusted_search.py` 默认返回**完整集**（含存档快照，原文失效时回看；`--simplified` 会剔除材料并丢快照，生成报告时不建议使用）；链接原样进报告（2026-10-08 起不做活性探测）。检索统一走脚本通道（需 Key）；多路并行（≤4 路、每路即时落盘校验）、失败路串行重试一次、额度用尽整批停止。
+红线：`query` 聚焦单一目的、`eff_time` 只传一个时间值、`service_area` 只传一个地域、**V2 `searchType` 单值必填（默认 `policy`；办事/流程类补 `govSite` 路，两路各自单值并行后再合并，混传直接报错）**，可信路参数定档 4 段/18000 字；引用政策文件**优先选发文版条目**（带文号、带存档快照、权威门户源网址者优先；不确定是否同一文件时不得猜测挂文号）；不得伪造／误配／泛配角标；**本次任务只交付那一份 HTML**——图表并入其中，不另出 Markdown／PDF 文件（正文 Markdown 与 PDF 由用户在 HTML 顶栏「导出」自助导出；`--clean-md-output` 已移除，`--skip-link-check` 为兼容保留的 no-op），同题重跑自动 `_v2` 另存、旧版保留；用户明确说「不要 HTML／文件」才跳过文件交付。产出物 HTML 为**三页**（正文（去索引）／溯源核验报告（默认页：AI 自验收过程条按接口通道拆分计数、并展示每路补搜增量「新增 N 篇 · 补充 K 段」、五项核验单、带角标正文；联网路召回的非权威材料自动打「非官方来源」徽标、不与权威材料混排）／知识专库（检索分组 tabs ＋ 已引用/未引用筛选，含未引用召回））；报告必须以**「核验完成」状态**交付——可修复问题（角标未绑定、缺摘录、自检未记录、结构不符）一律先修后重渲，仅不可抗力缺口（接口确未返回源网址）允许温和提示；生成前硬校验拒绝无角标报告。`trusted_search.py` 默认返回**完整集**（含存档快照，原文失效时回看；`--simplified` 会剔除材料并丢快照，生成报告时不建议使用）；链接原样进报告（不做链接活性探测）。检索统一走脚本通道（需 Key）；多路并行（≤4 路、每路即时落盘校验）、失败路串行重试一次、额度用尽整批停止。
 
 ## 能力三：PPT 生成
 
-模块路径：`ppt-assistant/`（v1.5.2）。生成侧采用约束 SVG → 原生 DrawingML 编译架构（组件抽取自 ppt-master，MIT；声明见 `ppt-assistant/THIRD_PARTY_NOTICES.md`），内容侧用深知可信搜索。**完整运行时权威见 `ppt-assistant/workflows/generate-pptx.md`（Step 1-9）；进入方式（主题/材料/材料免检索三模式）见本文件「任务路由」与该文件开头说明。**
+模块路径：`ppt-assistant/`（v1.7.1）。生成侧采用约束 SVG → 原生 DrawingML 编译架构（组件抽取自 ppt-master，MIT；第三方声明与设计语言见 `ppt-assistant/references/material_usage.md`），内容侧用深知可信搜索；另含 `scripts/pptx_to_svg/` 反解链（已有 .pptx → SVG 素材复用）。**完整运行时权威见 `ppt-assistant/workflows/generate-pptx.md`（Step 1-9）；进入方式（主题/材料/材料免检索三模式）见本文件「任务路由」与该文件开头说明。**
 
 Generate 主线（v1 唯一路线）：
 
@@ -167,11 +177,11 @@ Generate 主线（v1 唯一路线）：
 核心硬规则：
 
 1. **三种进入模式**：主题模式（先设计检索方案过确认门，多路并行检索补事实基线——**统一走脚本通道** `ppt-assistant/scripts/trusted_search.py`（需 Key，MCP 检索通道已停用）；单批不超过 4 路、每路独立落盘并即时校验（未落盘校验通过前不得发起下一路，禁止把结果攒在对话里统一落盘——宿主工具结果会过期），失败路串行重试一次，额度用尽整批停止，明显限流回退逐路串行）/ 材料模式（用户材料为主体，仅补事实缺口，补检索同样过确认门）/ 材料免检索模式（用户明确不用查，无 Key 可用）。
-2. **内容包先行**：按 `ppt-assistant/references/content-pack.md` 编制（核心信息/叙事/页面规划/素材清单带来源/风格预设），与风格预设一起过**结构方案确认门**后才创建项目、写 SVG。
-3. **svg_output 是设计唯一来源**：主 Agent 按 `ppt-assistant/references/svg-authoring.md` 方言契约**逐页手写** SVG（P01 首页门→其余不间断），禁止脚本批量生成页面。
+2. **内容包先行**：按 `ppt-assistant/references/material_usage.md` 编制（核心信息/叙事/页面规划/素材清单带来源/风格预设），与风格预设一起过**结构方案确认门**后才创建项目、写 SVG。
+3. **svg_output 是设计唯一来源**：主 Agent 按 `ppt-assistant/references/material_usage.md` 方言契约**逐页手写** SVG（P01 首页门→其余不间断），禁止脚本批量生成页面。
 4. **质检不过不导出**：`svg_quality_checker.py --quick-generate --stage final --json` 退出码 0 是导出前置条件；导出用 `uv run --with python-pptx --with XlsxWriter python3 ppt-assistant/scripts/svg_to_pptx.py projects/<项目> --quick-generate`，产物为原生可编辑 .pptx，不得降级为整页图片。
-5. **风格与画布**：5 种党政合规风格预设（党政简洁默认/数据图表/商务汇报/庄重典雅/培训课件，见 `ppt-assistant/references/style-presets.md`）+ 8 种画布（16:9/4:3/小红书/朋友圈/竖版/A4 等）。
-6. **双版核验报告**：执行过检索时用 `ppt-assistant/scripts/render_trace_html.py` 生成两版核验报告——结构确认门前的**提纲版**（让用户逐条核验事实依据与口径事项）与交付前的**成稿版**（首屏核验报告单：依据溯源/引用绑定/时效检查/类型覆盖/自检五项指标）。报告链接原样进报告（2026-10-08 起不再做活性探测），无源网址的材料以接口存档快照作回看入口；合并 JSON 兼容原始接口嵌套形态，`snapshot_url`/`快照链接`/`source_url` 字段均识别。报告必须以**核验通过状态**交付：可修复问题（角标未绑定/无角标/自检未记录）一律先修后交，仅不可抗力缺口允许温和提示；生成前硬校验拒绝无角标报告。
+5. **风格与画布**：5 种党政合规风格预设（党政简洁默认/数据图表/商务汇报/庄重典雅/培训课件，见 `ppt-assistant/references/material_usage.md`）+ 8 种画布（16:9/4:3/小红书/朋友圈/竖版/A4 等）。
+6. **双版核验报告**：执行过检索时用 `{skillDir}/common/trace-report/scripts/render_trace_html.py`（提纲版 `--config {skillDir}/ppt-assistant/config/trace_report.outline.json`、成稿版 `--config {skillDir}/ppt-assistant/config/trace_report.final.json`，底稿经 `build_trace_input.py`）生成两版核验报告——结构确认门前的**提纲版**（让用户逐条核验事实依据与口径事项）与交付前的**成稿版**（首屏核验报告单：依据溯源/引用绑定/时效检查/类型覆盖/自检五项指标）。报告链接原样进报告（不做链接活性探测），无源网址的材料以接口存档快照作回看入口；合并 JSON 兼容原始接口嵌套形态，`snapshot_url`/`快照链接`/`source_url` 字段均识别。报告必须以**核验通过状态**交付：可修复问题（角标未绑定/无角标/自检未记录）一律先修后交，仅不可抗力缺口允许温和提示；生成前硬校验拒绝无角标报告。
 6a. **首页预览页**：P01 完成后可用 `ppt-assistant/scripts/preview_slide_html.py` 把 svg_output 生成单文件 HTML 预览页供用户确认（宿主环境不能直接打开 .svg 时的标准路径）；交付物可用 `deliver_outputs.py` 复制到宿主工作区。
 7. **修改闭环**：检索 JSON ↔ 内容包 ↔ SVG 三者一致；调整先改内容包再改 SVG 再重导出，不直接改 .pptx。
 
@@ -181,14 +191,14 @@ Generate 主线（v1 唯一路线）：
 - **可信检索**：直接答案 + **单文件产出物 HTML（正文／溯源核验报告／知识专库 三页，图表并入其中）**；正文 Markdown/PDF 由用户在 HTML 顶栏「导出」自助导出，不另出文件（核验单只考核被引用素材；「核验完成」为默认交付状态）。
 - **PPT 生成**：原生可编辑 `.pptx` +（执行过检索时）提纲版与成稿版双份核验报告；不发 SVG 源/内容包草稿/质检报告等中间产物。
 - 交付时返回正式交付物路径 + 一句简短说明；执行过检索时明确主文件是正式成稿、溯源报告是辅助核验文件。
-- **宿主交付纪律（三能力通用，2026-10-08 统一）**：交付命令（各模块 `deliver_outputs.py`）用绝对路径原样运行、**该命令前不得先 `cd` 进任何目录**——WorkBuddy 会话的默认工作目录即当前会话工作区，一旦 cd 就丢了它，交付会落错会话（实测踩坑）；显式传入本次产出物路径（输出目录有多个近期候选时脚本会拒绝自动复制，属防误交付安全设计）；返回 `need_dest=true` 时用 `--dest <工作区目录>` 重跑；正常时核对返回 `method` 为 `workbuddy-cwd:` 前缀（不是该前缀说明目标目录识别存疑，核对后再交付），向用户展示 `delivered` 路径。
+- **交付纪律（三能力通用）**：交付命令（各模块 `deliver_outputs.py`）用绝对路径原样运行、**命令前不得先 `cd` 进任何目录**——宿主会话的默认工作目录即当前会话工作区，一旦切换目录会丢失该路径，交付可能落到别的会话；显式传入本次产出物路径（输出目录有多个近期候选时脚本会拒绝自动复制，属防误交付安全设计）；返回 `need_dest=true` 时用 `--dest <工作区目录>` 重跑；正常时核对脚本返回的目标目录识别结果可信后再向用户展示 `delivered` 路径。
 
 ## 未来能力扩展指南
 
 新增一个能力时：
 
 1. 在综合 skill 根目录下新增与三模块平级的能力模块子目录，内部按「脚本 + 参考文件 + `official-docs/` 工作区」自包含组织；脚本以 `Path(__file__).resolve().parent.parent` 定位本模块根目录。
-2. 需要溯源渲染时把 `render_trace_html.py` 放进本模块 `scripts/`（按需自带，不强制共用）。
+2. 需要溯源渲染时复用 `common/trace-report/` 内核单副本（不得拷贝、不得改内核）；只新增本模块的 `config/trace_report.config.json`。
 3. 复用 `common/` 公共层（统一初始化、注册取 Key、发布检查），不单独维护初始化/注册脚本。
 4. 在「能力矩阵」登记新能力（模块路径、核心脚本、接口、交付物、触发场景），在「任务路由」增加判别与接口分工，在 `description` 补充触发关键词。
-5. 涉及第三方开源组件时，在模块内保留 `THIRD_PARTY_NOTICES.md`，并在项目级发布检查 `tools/check_release.py` 的白名单中登记（发布检查在项目级维护，不进 Skill 包）。
+5. 涉及第三方开源组件时，在模块内保留第三方声明（如 PPT 的 MIT 声明已并入 `ppt-assistant/references/material_usage.md`），并在项目级发布检查 `tools/check_release.py` 的白名单中登记（发布检查在项目级维护，不进 Skill 包）。

@@ -1,5 +1,5 @@
 """svg_finalize — shared self-containment + DrawingML-compat utilities.
 
-Used by svg_to_pptx (use_expander, tspan_flattener) in memory during native pptx conversion. See scripts/docs/svg-pipeline.md for the full per-module consumer
-table.
+Used by svg_to_pptx (use_expander, tspan_flattener) in memory during native pptx
+conversion.
 """

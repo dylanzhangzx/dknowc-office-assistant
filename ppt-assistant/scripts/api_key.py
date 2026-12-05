@@ -5,9 +5,10 @@
 key 写入，或宿主安全更新后不再加载 shell 导出变量（WorkBuddy 5.5.3 实测持续
 读不到）。因此 Key 持久化统一落在本机专用配置文件（XDG 规范路径），脚本直读
 文件，避免误报缺失、触发不必要的手机号验证码引导，也免去"写完 key 必须重启
-宿主"的限制。读取顺序：进程环境变量 → 专用配置文件（两处均无则视为未配置）。
-不读取、不写入、不改写任何 shell 配置文件（如 ~/.zshrc）。key 仅在本机解析并用于
-调用深知接口，不写入任何其他位置，不随公开包分发。
+宿主"的限制。读取顺序：进程环境变量 → 专用配置文件。
+
+2026-11-25 审核整改：不读取、不写入、不改写任何 shell 配置文件（如 ~/.zshrc）。
+key 仅在本机解析并用于调用深知接口，不写入任何其他位置，不随公开包分发。
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ def api_key_file_path() -> Path:
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
     return base / "dknowc" / KEY_FILE_NAME
-
 
 
 def resolve_api_key() -> tuple[str, str]:

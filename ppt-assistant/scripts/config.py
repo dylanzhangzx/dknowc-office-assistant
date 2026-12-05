@@ -494,12 +494,12 @@ LAYOUT_MARGINS = {
 # Keep the exported authority key as the compatibility router for existing
 # config consumers.
 SVG_CONSTRAINTS = {
-    'authority': 'references/svg-authoring.md',
-    'core_authority': 'references/svg-authoring.md',
+    'authority': 'references/material_usage.md',
+    'core_authority': 'references/material_usage.md',
     'conditional_authorities': {
-        'effects': 'references/svg-authoring.md',
-        'native_data': 'references/svg-authoring.md',
-        'pptx_structure': 'references/svg-authoring.md',
+        'effects': 'references/material_usage.md',
+        'native_data': 'references/material_usage.md',
+        'pptx_structure': 'references/material_usage.md',
     },
     'validator': 'scripts/svg_quality_checker.py',
 }

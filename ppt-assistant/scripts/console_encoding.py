@@ -3,7 +3,7 @@
 
 Adapted from ppt-master (MIT, Copyright (c) 2025-2026 Hugo He):
 UTF-8 stdio configuration only. This is an extracted subset; MIT attribution is
-preserved in THIRD_PARTY_NOTICES.md at the skill root.
+preserved in material_usage.md at the skill root.
 """
 
 from __future__ import annotations
