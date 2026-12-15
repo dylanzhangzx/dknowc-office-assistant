@@ -682,7 +682,7 @@ def main() -> int:
         errors.extend(check_material_source(mat, index, source_urls, i))
 
     # ② 字段完整性
-    # 注：source_url **允许缺省** —— search_policy.md 明确"接口未返回原网址时不填、不猜测"，
+    # 注：source_url **允许缺省** —— handbook.md 明确"接口未返回原网址时不填、不猜测"，
     # 此处若强制报错就与规则直接冲突（接口未返回源网址、材料被正文引用后校验必然失败，只能移出正文清单）。
     # 来源可回溯性由上面的 check_material_source 用"合并产物标题/URL 反查"保证；报告端对
     # 无源网址的材料会在卡片上如实标注"待补链接"。
@@ -717,7 +717,7 @@ def main() -> int:
     errors.extend(check_self_check(trace.get("self_check")))
 
     # ⑤ 研究资料 gate：研究型与综合长篇文种必须落盘研究资料底稿
-    # （见 reference/search_policy.md：分类自检时初版、确认清单后定稿）。该层是
+    # （见 reference/handbook.md：分类自检时初版、确认清单后定稿）。该层是
     # 研究型文种分析深度与数据密度的来源，曾因只写在散文段而整层被跳过
     # （无层 2509 字 vs 有层 9045 字）——此处在渲染前强制拦截。
     doc_type = str(trace.get("doc_type") or "")
@@ -728,7 +728,7 @@ def main() -> int:
         if not notes:
             errors.append(
                 f"doc_type={doc_type} 属研究型/综合长篇文种，但未找到研究资料文件"
-                f"（{input_dir}/*研究资料*.md）——按 reference/search_policy.md 先生成研究资料"
+                f"（{input_dir}/*研究资料*.md）——按 reference/handbook.md 先生成研究资料"
                 f"（初版：核心事实总表+数据口径表；定稿：角标与素材清单对齐，正文基于定稿写作），"
                 f"缺少该层会导致正文过短")
 

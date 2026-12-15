@@ -62,7 +62,7 @@ def _api_key_file_path():
 
 
 def resolve_api_key():
-    """返回 (key, source)。优先进程环境变量，其次本机专用配置文件；两处均无视为未配置。"""
+    """返回 (key, source)。source ∈ {'environment', 'key_file', ''}；两处均无视为未配置。"""
     value = os.environ.get(API_KEY_ENV, "").strip()
     if value:
         return value, "environment"
@@ -73,7 +73,7 @@ def resolve_api_key():
     except OSError:
         stored = ""
     if stored:
-        return stored, "keyfile"
+        return stored, "key_file"
 
     return "", ""
 
@@ -98,6 +98,23 @@ def check_api_key_config():
         "api_key_source": None,
         "api_key_hint": f"本 Skill 的检索能力需要 {API_KEY_ENV}（环境变量或本机专用配置文件）。当前未检测到可用 Key，请先开通（注册脚本可代劳）或到 MaaS 平台获取。",
         "guide_message": GUIDE_MESSAGE,
+    }
+
+
+REGISTER_SCRIPT = SKILL_ROOT / "common" / "register_key.mjs"
+
+
+def check_registration_ready():
+    """注册就绪（initialize 契约 v2 G-2）：node 可用 ∧ 包内注册脚本存在。
+
+    只作环境提示，不进 blocking_issues、不影响 ready（注册失败不等于 skill 不可用）。
+    """
+    node_ok = shutil.which("node") is not None
+    script_present = REGISTER_SCRIPT.is_file()
+    return {
+        "node_available": node_ok,
+        "register_script_present": script_present,
+        "registration_ready": bool(node_ok and script_present),
     }
 
 
@@ -133,7 +150,8 @@ def check_environment():
     python_docx_available = _module_available("docx")
     python_pptx_available = _module_available("pptx")
     xlsxwriter_available = _module_available("XlsxWriter")
-    node_available = shutil.which("node") is not None
+    registration = check_registration_ready()
+    node_available = registration["node_available"]
     config_status = check_api_key_config()
 
     blocking_issues = []
@@ -156,6 +174,19 @@ def check_environment():
     if not config_status["api_key_configured"]:
         search_blocking_issues.append("api_key_missing")
 
+    search_ready = bool(config_status["api_key_configured"] and requests_available)
+    if search_ready:
+        search_note = None
+    elif not requests_available:
+        search_note = "运行环境缺少网络请求依赖，检索暂不可用；补齐依赖后即可检索。"
+    else:
+        search_note = "未检测到可用 API Key，检索链路未就绪；开通后即可检索。"
+
+    # 依赖安装提示（文档约定的可选键）：有依赖类阻断项、且用户未拒绝过时才需要询问。
+    dependency_issues = list(blocking_issues) + word_blocking_issues + pptx_blocking_issues
+    declined = bool(state.get("dependency_install_declined"))
+    dependency_install_prompt_needed = bool(dependency_issues) and not declined
+
     env_message = None
     if blocking_issues:
         env_message = (
@@ -173,14 +204,17 @@ def check_environment():
         "xlsxwriter": xlsxwriter_available,
         "node_available": node_available,
         "node_note": None if node_available else "注册链路需要 Node.js（node 命令），当前未检测到；不影响已配置 Key 的检索。",
+        "register_script_present": registration["register_script_present"],
+        "registration_ready": registration["registration_ready"],
         "api_key_configured": config_status["api_key_configured"],
         "api_key_env": API_KEY_ENV,
         "api_key_source": config_status["api_key_source"],
         "api_key_hint": config_status["api_key_hint"],
         "guide_message": config_status.get("guide_message"),
         "env_message": env_message,
-        "search_ready": config_status["api_key_configured"] and requests_available,
+        "search_ready": search_ready,
         "search_blocking_issues": search_blocking_issues,
+        "search_note": search_note,
         "word_ready": python3_available and python_docx_available,
         "word_blocking_issues": word_blocking_issues,
         "pptx_ready": python3_available and python_pptx_available and xlsxwriter_available,
@@ -192,8 +226,10 @@ def check_environment():
         "blocking_issues": blocking_issues,
         "ready": not blocking_issues,
         "maas_platform_url": MAAS_PLATFORM_URL,
+        "dependency_install_prompt_needed": dependency_install_prompt_needed,
+        "dependency_install_declined": declined,
         "environment_state": {
-            "dependency_install_declined": bool(state.get("dependency_install_declined")),
+            "dependency_install_declined": declined,
         },
     }
 
@@ -229,10 +265,13 @@ def main():
             json.dump(profile, profile_file, ensure_ascii=False, indent=2)
 
     result = check_environment()
+    # 契约 v2 G-0：成功执行即打标记（不论 ready / search_ready 真假）；就绪只看 JSON。
+    result["gate_pass"] = True
     result["profile_saved"] = args.save
     result["profile_path"] = "doc-writer/config/user_profile.json" if args.save else None
     result["environment_state_path"] = "config/environment_state.json"
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    print("[GATE-PASS] initialize: 执行完成")
 
 
 if __name__ == "__main__":

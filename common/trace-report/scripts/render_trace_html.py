@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import hashlib
 import json
 import re
 import sys
@@ -42,6 +43,116 @@ import trust_digest  # 核验记录指纹（1.0.1，--verify-file 的失效检�
 # 各业务 Skill 通过 --config 传入自己的 trace_report.config.json；
 # 未传时使用下列默认值（通用报告形态，品牌=溯源核验报告生成器）。
 # 设计约束：定制只走配置，不在渲染代码里 fork。
+
+# ============================================================
+# 1.0.4 契约出口（G1）：机器可读的版本/码表/阶段/labels 形态/脚本 SHA
+#    —— 纯只读，不改任何渲染或判定行为；`--contract` 输出 JSON 后直接退出。
+# ============================================================
+KERNEL_VERSION = "1.0.7"
+CONFIG_SCHEMA_VERSION = "1"
+KERNEL_SCRIPTS = (
+    "render_trace_html.py",
+    "build_report_input.py",
+    "trust_digest.py",
+    "chart_embed.py",
+    "run_paths.py",
+)
+
+# 退出码表（冻结：只新增、不重定义已有码）。produces_artifact=是否仍产出 HTML。
+EXIT_CODES: Dict[int, Dict[str, Any]] = {
+    0: {"meaning": "通过", "when": "两轨均过，报告已生成", "produces_artifact": True,
+        "recoverable": True, "status": "active"},
+    1: {"meaning": "历史通用失败（1.0.2 及以前）", "when": "旧版本未细分；1.0.3 起不再主动返回",
+        "produces_artifact": False, "recoverable": True, "status": "legacy"},
+    2: {"meaning": "参数/路径/输入错误", "when": "--run/--output 非法、输入 JSON 缺、config 读不了、未登记 --stage",
+        "produces_artifact": False, "recoverable": True, "status": "active"},
+    10: {"meaning": "角标绑不上", "when": "正文无角标，或角标指向不存在的材料",
+         "produces_artifact": False, "recoverable": True, "status": "active"},
+    11: {"meaning": "正文依据缺摘录或为不可引用材料", "when": "被引用材料 excerpt 为空或 citable=false",
+         "produces_artifact": False, "recoverable": True, "status": "active"},
+    12: {"meaning": "AI 验收有显式未通过项", "when": "selfCheck 某项 verdict=fail",
+         "produces_artifact": False, "recoverable": True, "status": "active"},
+    13: {"meaning": "AI 验收声明通过但证据不可回查", "when": "声明 pass 但无材料编号/条款号/文号/日期/标准号等可回查要素",
+         "produces_artifact": False, "recoverable": True, "status": "active"},
+    14: {"meaning": "域内核验未通过 / 记录指纹失效", "when": "--verify-file 的 verdict=fail，或记录指纹与当前答案/证据不一致",
+         "produces_artifact": False, "recoverable": True, "status": "active"},
+    15: {"meaning": "AI 验收未执行或不完整", "when": "自检缺失/缺项/无法识别（require_complete=true 时）",
+         "produces_artifact": False, "recoverable": True, "status": "active"},
+    16: {"meaning": "核验未执行（降级候选）", "when": "预留：区分「未执行」与「不通过」，1.0.4 未启用",
+         "produces_artifact": False, "recoverable": True, "status": "reserved"},
+}
+
+EXIT_CODE_RESERVED = {
+    "kernel": {"range": [0, 19], "note": "内核只使用 0–19；新增码只增不改义"},
+    "product": {"range": [20, 39], "note": "留给产品侧自研脚本，内核不再占用"},
+}
+
+
+def _strategy_block() -> Dict[str, Any]:
+    """契约里的「当前生效配置视角」部分：阶段与 required_labels 形态。"""
+    stage_cfg = CONFIG.get("stage") or {}
+    labels = stage_cfg.get("labels") or {}
+    req = agent_track_config().get("required_labels")
+    return {
+        "official_host_allow_effective": list(official_host_allow()),
+        "official_host_allow_mode": str(CONFIG.get("official_host_allow_mode") or "replace"),
+        "official_org_allow_effective": list(official_org_allow()),
+        "stages": {
+            "enabled": bool(stage_cfg.get("enable")),
+            "values": {str(k): str(v) for k, v in labels.items()},
+            "unknown_value": str(stage_cfg.get("unknown") or "fail"),
+            "participates_in_verification": isinstance(req, dict),
+            "note": "1.0.4 起：required_labels 配成 {stage: [显示名…]} 时，--stage 参与判定；配成列表时只做展示后缀",
+        },
+        "required_labels": {
+            "value_form": "显示名（与 selfcheck.labels 的 value 一致，如「事实有据」）",
+            "accepted_forms": ["list[显示名]", "dict{stage_id: list[显示名]}；阶段未匹配回落全量"],
+            "key_name_trap": "填键名（如 fact_basis）会被判缺项 → exit 15；这是最常见的假成功陷阱",
+        },
+        "selfcheck_labels": {str(k): str(v) for k, v in selfcheck_labels().items()},
+        "agent_track": {
+            "enabled": bool(agent_track_config().get("enabled", True)),
+            "require_evidence": bool(agent_track_config().get("require_evidence", True)),
+            "require_complete": bool(agent_track_config().get("require_complete", True)),
+            "require_complete_effective": bool(agent_track_config().get("require_complete", True)),
+        },
+    }
+
+
+def _scripts_sha256() -> Dict[str, str]:
+    base = Path(__file__).resolve().parent
+    out: Dict[str, str] = {}
+    for name in KERNEL_SCRIPTS:
+        f = base / name
+        out[name] = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else ""
+    return out
+
+
+def build_contract() -> Dict[str, Any]:
+    """机器可读契约：版本、码表、阶段支持、required_labels 形态、5 脚本 SHA、config schema。"""
+    return {
+        "kernel_version": KERNEL_VERSION,
+        "config_schema_version": CONFIG_SCHEMA_VERSION,
+        "contract_version": 1,
+        "exit_codes": {str(k): dict(v) for k, v in sorted(EXIT_CODES.items())},
+        "exit_code_reserved": EXIT_CODE_RESERVED,
+        "scripts_sha256": _scripts_sha256(),
+        "config": _strategy_block(),
+        "compat": {
+            # since 指「默认值/码义上一次发生变化」的版本：1.0.6 只有展示增强（等级徽标、pending 文案），
+            # 无默认值/退出码/配置契约变化，故保持 1.0.5。
+            "since": "1.0.5",
+            "official_source_layers": "① 自动识别 *.gov/.gov.cn/.gov.hk/.gov.mo（无需配置）；② 非 gov 官方域名由产品在 official_host_allow 自配；③ 判定规则不在报告页面展示",
+            "defaults_changed": [],
+            "exit_code_meaning_changed": [],
+            "downstream_action": "无需改配置；双版 stage 的产品可将 required_labels 配成 {stage: [显示名]} 以启用按阶段判定",
+        },
+    }
+
+
+def print_contract() -> None:
+    print(json.dumps(build_contract(), ensure_ascii=False, indent=2, sort_keys=True))
+
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "brand": {
@@ -79,9 +190,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # 1.0.2 两轨验收：Agent 轨要求"结论 + 可回查证据"；关掉 require_evidence 退回 1.0.1 行为
     "agent_track": {"enabled": True, "require_evidence": True, "require_complete": True},
-    # 官方外部信源白名单（1.0.2 配置化）：法定机构自有域名，政府域名之外的第二条官方判据。
-    # 业务 Skill 可在 config 里增删（如属地公积金局/立法会等）。
-    "official_host_allow": ["mpfa.org.hk"],
+    # 1.0.5：内核**不预置任何产品/属地默认值**。官方信源判定三层——
+    #   ① 自动识别：政府域名（.gov.cn / .gov.hk / .gov.mo / *.gov）由 OFFICIAL_HOST_RE 自动判定，无需配置；
+    #   ② 产品补充：只有「非 gov 但确属官方」的域名由产品在 official_host_allow 里自配（内核默认空）；
+    #   ③ 不展示：这套判定是内部规则，不在报告页面上呈现（1.0.5 起删除「生效策略」行）。
+    "official_host_allow": [],
+    # 1.0.5：机构名补充白名单（与域名互补）。仅用于"标题/发布机构是非 gov 官方机构名"的场景；
+    # 内核不预置任何机构名（此前内置的属地专名已移出，由产品按需配置）。
+    "official_org_allow": [],
     # 1.0.3：白名单语义。replace = 配置整体替换默认（默认，等价 1.0.2 行为；
     # 此时配 [] 表示"不使用任何白名单"，是显式拒绝）；merge = 配置与默认求并集。
     "official_host_allow_mode": "replace",
@@ -220,7 +336,7 @@ def normalize_citations(text: str) -> str:
 def strip_citation_markers(text: str, valid_ids: Optional[Iterable[str]] = None) -> str:
     """去掉正文角标，输出便于二次编辑的干净正文。
 
-    1.0.3：中文方括号【n】不再删除——它在法律/税务语料里常作条款序号，删除即丢失交付稿信息。
+    1.0.3：中文方括号【n】不再删除——它在条款序号类语料里常见，删除即丢失交付稿信息。
     valid_ids 给出时只删材料集合内的 [n]，集合外的 [n] 按正文保留（"依据[12]"不当角标）。
     """
     text = strip_tags(text)
@@ -316,10 +432,10 @@ def parse_year_month(raw: str) -> Optional[Tuple[int, int]]:
     text = str(raw or "").strip()
     if not text:
         return None
-    m = re.search(r"(20\d{2})\s*[年./-]\s*(\d{1,2})", text)
+    m = re.search(r"((?:19|20)\d{2})\s*[年./-]\s*(\d{1,2})", text)
     if m:
         return int(m.group(1)), min(int(m.group(2)), 12)
-    m = re.search(r"(20\d{2})", text)
+    m = re.search(r"((?:19|20)\d{2})", text)
     if m:
         return int(m.group(1)), 1
     return None
@@ -403,44 +519,52 @@ def content_segments(item: Dict[str, Any]) -> List[Dict[str, str]]:
 # 来源等级：官方外部信源（政府域名/法定机构）不算"非官方"
 # ============================================================
 OFFICIAL_HOST_RE = re.compile(r"(^|\.)gov(\.|$)", re.I)
-# 法定机构自有域名（非 .gov 后缀）：按机构白名单判定，避免把官方页误标"非官方来源"。
-# 1.0.2 起白名单可由 config 的 official_host_allow 覆盖（默认仍为此常量）。
-OFFICIAL_HOST_ALLOW = ("mpfa.org.hk",)
-
-
 def official_host_allow() -> Tuple[str, ...]:
-    """官方外部信源白名单（法定机构自有域名）。
+    """官方外部信源白名单（非 gov 但确属官方的域名，由产品配置）。
 
-    1.0.3 契约：
-    - mode=replace（默认，等价 1.0.2）：配置整体替换默认；配 [] 表示**显式拒绝**（不使用白名单）。
-    - mode=merge：配置与默认求并集。
-    - 未配置或类型非法：回落默认，并对非法类型打一条 stderr 告警（不再静默）。
+    1.0.5 契约（三层设计）：
+    - **企业域名的自动识别不在本函数**：*.gov / .gov.cn / .gov.hk / .gov.mo 由 OFFICIAL_HOST_RE 等自动判定；
+    - 本函数只承载「产品补充」：产品在 config 里显式列出的非 gov 官方域名；
+    - 内核**不预置任何值**：未配置 → 空元组（只按 gov 自动识别）；
+    - mode=replace（默认）：配置整体替换（此时配 [] 等于显式不用补充白名单）；
+    - mode=merge：保留语义（与空的默认求并集，等价于配置本身），仅为向后兼容；
+    - 类型非法：按未启用处理，并打一条 stderr 告警（不再静默回落某个内置域名）。
     """
     mode = str(CONFIG.get("official_host_allow_mode") or "replace").strip().lower()
-    if "official_host_allow" not in CONFIG:
-        return OFFICIAL_HOST_ALLOW
     values = CONFIG.get("official_host_allow")
+    if values is None:
+        return ()
     if not isinstance(values, (list, tuple)):
-        print("warn: official_host_allow 类型应为列表，已回落默认白名单"
+        print("warn: official_host_allow 类型应为列表，已按未启用处理"
               f"（实际 {type(values).__name__}）", file=sys.stderr)
-        return OFFICIAL_HOST_ALLOW
+        return ()
     cleaned = tuple(dict.fromkeys(
         str(v).strip().lower() for v in values if str(v).strip()))
-    if mode == "merge":
-        return tuple(dict.fromkeys(cleaned + OFFICIAL_HOST_ALLOW))
-    return cleaned   # replace：空列表即显式拒绝
+    # merge 仅保留向后兼容语义（内核默认已无内置域名，求并集结果即配置本身）
+    return cleaned if mode != "merge" else tuple(dict.fromkeys(cleaned))
 # 机构名判据：必须以机关后缀结尾（避免"外部站""编辑部"这类词误判为官方）。
 # 发布机构字段用全表；标题判据用收窄表——去掉"局/厅/署"单字后缀，
-# 媒体标题（"XX税务局通报…"发在媒体站）不再被单字"局"误判官方；"管理局/总局/金管局"
-# 等多字机关词与法定机构专名仍有效。
+# 媒体标题（如"XX机关通报…"发在媒体站）不再被单字"局"误判官方；"管理局/总局"
+# 等多字机关词仍有效。
+# 1.0.5：**通用机关后缀**（与属地无关，可安全内置）。
+# 属地专名（港澳等地法定机构名）已移出内核，
+# 改由产品在 config 的 official_org_allow 里自配（内核不预置任何机构名）。
 OFFICIAL_ORG_RE = re.compile(
     r"(人民政府|政府|委员会|委員會|管理局|监管局|監管局|总局|總局|局|厅|廳|署|法院|檢察院|检察院|"
-    r"立法會|立法会|积金局|積金局|央行|中央银行|中央銀行|统计处|統計處|金管局)\s*$"
+    r"央行|中央银行|中央銀行)\s*$"
 )
 OFFICIAL_ORG_TITLE_RE = re.compile(
     r"(人民政府|政府|委员会|委員會|管理局|监管局|監管局|总局|總局|法院|檢察院|检察院|"
-    r"立法會|立法会|积金局|積金局|央行|中央银行|中央銀行|统计处|統計處|金管局)\s*$"
+    r"央行|中央银行|中央銀行)\s*$"
 )
+
+
+def official_org_allow() -> Tuple[str, ...]:
+    """机构名补充白名单（与 official_host_allow 互补，内核默认空）。"""
+    values = CONFIG.get("official_org_allow")
+    if not isinstance(values, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(str(v).strip() for v in values if str(v).strip()))
 
 
 def is_official_external(url: str, issuer: str = "", title: str = "") -> bool:
@@ -454,10 +578,14 @@ def is_official_external(url: str, issuer: str = "", title: str = "") -> bool:
     if host and (OFFICIAL_HOST_RE.search(host) or host.endswith((".gov.cn", ".gov.hk", ".gov.mo"))
                  or any(host == d or host.endswith("." + d) for d in official_host_allow())):
         return True
+    _org_allow = official_org_allow()
     for text, org_re in ((issuer or "", OFFICIAL_ORG_RE), (title or "", OFFICIAL_ORG_TITLE_RE)):
         # 去掉末尾空白与括号（"…（積金局）"要能按机构名判定），再做机关后缀匹配
         text = re.sub(r"[\s\-—_·（）()\[\]【】]+$", "", str(text))
         if org_re.search(text):
+            return True
+        # 1.0.5：产品配置的机构专名（如港澳法定机构名）；内核不预置
+        if any(name and name in str(text) for name in _org_allow):
             return True
     return False
 
@@ -516,6 +644,16 @@ def source_from_article(item: Dict[str, Any], index: int, segment: Optional[Dict
         "verify_note": user_facing_text(first_str(item.get("核验"), item.get("verification"), item.get("核验说明"))),
         "area": first_str(item.get("intentionArea"), item.get("area"), item.get("地域")),
     }
+    # 1.0.7（rev6）：**稳定身份**——指纹用 article_id，角标用 id，两者不能混。
+    # 之前指纹误把 `id`（展示编号，会被重排）当 article_id，导致「无 URL 时业务侧传真文章Id也对不上」。
+    source["article_id"] = first_str(
+        item.get("文章Id"), item.get("articleId"), item.get("article_id"),
+        item.get("docId"), item.get("doc_id"),
+        vo.get("articleId"), vo.get("article_id"),
+    )
+    if not source["article_id"]:
+        # 兼容：历史输入没有文章Id 时退回「重排前的材料编号」，至少保住顺序区分度（COMPAT 已写明）
+        source["article_id"] = explicit_id or str(index)
     # 段落级数据（多段分块展示用）：每段 {chain:[文章,章节,子节...], text}
     # 段落标题自带 > 层级，拆级成面包屑；段落标题与文章标题相同或缺失时链只含文章一级。
     segments = []
@@ -704,7 +842,7 @@ def classify_check_value(raw: Any) -> Tuple[str, str]:
     兼容多种写法：`pass` / `true` / `通过` / `通过：说明文字` / `✓` 等；
     值后面的说明文字保留下来供核验单展示。无法识别的状态按未记录（none）处理：
     描述性文本不等于"未通过"——红项只给显式声明的未通过，避免书写格式问题
-    被放大成核验未通过（2026-09-20 WorkBuddy 实测：Agent 把备注写成自检值导致 5/7 红项）。
+    被放大成核验未通过（2026-09-20 宿主实测：Agent 把备注写成自检值导致 5/7 红项）。
     """
     text = str(raw or "").strip()
     lowered = text.lower()
@@ -886,7 +1024,7 @@ def normalize_self_check(raw: Any,
         # （如 Agent 自行追加的"备注"等描述性键）不构成核验项，直接忽略不计入。
         label = labels.get(key) or labels.get(str(key))
         if not label:
-            # 兼容业务 Skill 直接用中文显示名作为键（如公文的"事实有据"）
+            # 兼容业务 Skill 直接用中文显示名作为键（如"事实有据"）
             for display in labels.values():
                 if str(key) == display:
                     label = display
@@ -901,8 +1039,15 @@ def normalize_self_check(raw: Any,
 
 
 def compute_verification(answer: str, sources: List[Dict[str, str]], payload: Dict[str, Any],
-                         generated_at: Optional[datetime] = None) -> Dict[str, Any]:
-    """核验报告单数据。只计算脚本真实可得的结果，不虚构通过。"""
+                         generated_at: Optional[datetime] = None,
+                         stage: str = "", id_map: Optional[Dict[str, str]] = None,
+                         evidence_items: Optional[List[Dict[str, str]]] = None,
+                         digest_answer: Optional[str] = None) -> Dict[str, Any]:
+    """核验报告单数据。只计算脚本真实可得的结果，不虚构通过。
+
+    1.0.4：新增 stage（`--stage` 的取值，如 outline/final）。`agent_track.required_labels`
+    现在支持按阶段映射（{"outline": [...显示名], "final": [...]}），据此取本阶段应有哪些项。
+    """
     generated_at = generated_at or datetime.now()
 
     # ① 依据溯源：摘录可比对 + 原文链接可回看。
@@ -957,12 +1102,23 @@ def compute_verification(answer: str, sources: List[Dict[str, str]], payload: Di
     # 1.0.3：分母固定为**配置应有项数**，不再用"实际提交项数"——
     # 否则只交 1 项也会显示 1/1 满分（AI 验收形同虚设）。
     expected_labels = list(dict.fromkeys(label for _, label in self_check_items()))
-    # 1.0.3：可按阶段声明"本阶段应有哪些项"（如 PPT 提纲版四项、成稿版五项）。
+    # 1.0.3：可按阶段声明"本阶段应有哪些项"（如双版报告的提纲四项/成稿五项）。
     # 分母仍是配置全量；齐全校验只要求 required 子集。
     _required_cfg = agent_track_config().get("required_labels")
-    required_labels = ([str(x) for x in _required_cfg if str(x).strip()]
-                       if isinstance(_required_cfg, (list, tuple)) and _required_cfg
-                       else expected_labels)
+    _stage_key = str(stage or "").strip()
+    if isinstance(_required_cfg, dict) and _required_cfg:
+        # 1.0.4：按阶段声明本阶段应有哪些项（双版报告的提纲四项/成稿五项）。
+        # 键是 --stage 的取值；值是**显示名**列表（与 selfcheck.labels 的 value 一致，
+        # 不是键名如 fact_basis——填键名会判缺项 → exit 15，属"假成功"陷阱）。
+        _picked = _required_cfg.get(_stage_key) if _stage_key else _required_cfg.get("default")
+        _picked_labels = ([str(x) for x in _picked if str(x).strip()]
+                          if isinstance(_picked, (list, tuple)) else [])
+        # 阶段未匹配时回落到全量：宁可多要求，不静默放行。
+        required_labels = _picked_labels or expected_labels
+    elif isinstance(_required_cfg, (list, tuple)) and _required_cfg:
+        required_labels = [str(x) for x in _required_cfg if str(x).strip()]
+    else:
+        required_labels = expected_labels
     passed = sum(1 for item in self_items.values() if item.get("status") == "pass")
     failed = sum(1 for item in self_items.values() if item.get("status") == "fail")
     pending = sum(1 for item in self_items.values() if item.get("status") == "pending")
@@ -1009,9 +1165,11 @@ def compute_verification(answer: str, sources: List[Dict[str, str]], payload: Di
             record = verify_record.get("record") if isinstance(verify_record.get("record"), dict) else verify_record
             verdict = str(verify_record.get("verdict") or (record or {}).get("verdict") or "").strip()
             verify_state["verdict"] = verdict
-            evidence_items = [{"id": s.get("id"), "url": s.get("url")} for s in sources]
+            # 指纹身份键：优先用重排前采集的 article_id（C-1），缺省回退渲染后 sources
+            _ev = evidence_items if evidence_items else [{"id": it.get("id"), "url": it.get("url")}
+                                                        for it in sources]
             # 业务侧 digest 口径未对齐时可关闭比对（只采信 verdict/issues），避免"永远 stale"
-            stale = (trust_digest.stale_reason(record, answer, evidence_items)
+            stale = (trust_digest.stale_reason(record, digest_answer if digest_answer is not None else answer, _ev)
                      if verify_cfg.get("compare_digests", True) else "")
             issues = [str(x) for x in (verify_record.get("issues") or []) if str(x).strip()][:20]
             if stale:
@@ -1049,6 +1207,9 @@ def compute_verification(answer: str, sources: List[Dict[str, str]], payload: Di
     # 1.0.2 两轨验收汇总：脚本轨（上面各指标）+ Agent 轨（五项自检与证据）
     agent_track = {
         "enabled": _track_enabled,
+        # 1.0.4：透传 require_complete。此前漏传，verification_exit_code() 恒取默认 True，
+        # 设 false 也照拦 exit 15（passed=True 与退出码自相矛盾，堵死"退回旧行为"的退路）。
+        "require_complete": _require_complete,
         "require_evidence": bool(_track.get("require_evidence", True)) and _track_enabled,
         "total": self_check["total"],
         "passed": self_check["passed"],
@@ -1083,11 +1244,19 @@ def compute_verification(answer: str, sources: List[Dict[str, str]], payload: Di
         reasons.extend(verify_state["notes"] or ["域内核验未通过"])
     # 缺原文链接/存档快照属回看通道提醒（软项），只进顶部表述与指标行，不进红色失败原因。
 
+    # 1.0.6（核验徽标补待复核数，2026-12 反馈）：徽标要能直接看到待复核数。pending（待人工复核）是"做了但未最终确认"，
+    # 此前只在核验明细里出现，报告头只见「已核验」，读者会以为全部已定论。
+    _pending_n = int(self_check.get("pending") or 0)
+    _label_parts = []
     if overall_passed and missing_links:
         # 摘录可比对、结论成立，但确有材料无回看通道时，顶部表述要与事实一致
-        overall_label = f"已核验（{len(missing_links)} 条依据无原文或存档快照可回看）" if overall_passed else "核验未通过"
+        _label_parts.append(f"{len(missing_links)} 条依据无原文或存档快照可回看")
+    if overall_passed and _pending_n:
+        _label_parts.append(f"{_pending_n} 项待复核")
+    if overall_passed:
+        overall_label = "已核验" + (f"（{' · '.join(_label_parts)}）" if _label_parts else "")
     else:
-        overall_label = "已核验" if overall_passed else "核验未通过"
+        overall_label = "核验未通过"
 
     return {
         "overall": {
@@ -1110,6 +1279,9 @@ def compute_verification(answer: str, sources: List[Dict[str, str]], payload: Di
             "citation_strict_ids": _strict,
             "title_promotion": str(CONFIG.get("title_promotion") or "auto"),
         },
+        # 1.0.7（#2 R-1）：输入编号 → 报告编号 的映射。自检/核验记录里的 [n] 写的是输入编号，
+        # 渲染器把材料按角标首现重排后，两者会错位（实测：自检说 [2] 是甲文、卡片 [2] 是乙文）。
+        "id_map": dict(id_map or {}),
         "manual_checks": list(dict.fromkeys(
             [str(x) for x in (payload.get("verificationChecks") or payload.get("verification_checks") or []) if str(x).strip()]
             + verify_manual
@@ -1308,7 +1480,7 @@ def split_markdown_table_row(line: str) -> List[str]:
     """按未转义的竖线切分单元格，并把 \\| 还原成 |（1.0.3）。
 
     此前直接 line.split("|")：`不含税\\|含税` 会被切成两格、并残留反斜杠，
-    口径表在税务/法律/公文里是高频写法，必须按 Markdown 转义语义处理。
+    口径表在多产品语料里是高频写法，必须按 Markdown 转义语义处理。
     """
     body = re.sub(r"^\s*\|", "", line.strip())
     body = re.sub(r"(?<!\\)\|\s*$", "", body)
@@ -1365,12 +1537,12 @@ def sanitize_table_html(text: str) -> str:
         return f"<{name}{attrs}>"
 
     cleaned = re.sub(r"<\s*(/?)\s*([a-zA-Z0-9]+)(?:\s+[^>]*)?>", tag_repl, cleaned)
-    # thead 修复（1.6.0，对齐公文写作 3.9.0）：接口偶发把数据行整片包在 thead 里，
+    # thead 修复（1.6.0）：接口偶发把数据行整片包在 thead 里，
     # 清洗后若直接透传会全部渲染成表头底色。逐表处理：表内任意 thead 含 ≥2 个 <tr>
     # 时，按文档顺序取全部行重建为「首行 thead + 其余 tbody」，行内容不变。
     def fix_table(m_t: re.Match[str]) -> str:
         block = m_t.group(0)
-        # 嵌套表不能按单层行重建，否则内外层 tbody 会错位；保持原结构（同步多引擎 1.0.1）。
+        # 嵌套表不能按单层行重建，否则内外层 tbody 会错位；保持原结构。
         if len(re.findall(r"(?is)<table\b", block)) > 1:
             return block
         rows = re.findall(r"(?is)<tr>.*?</tr>", block)
@@ -1496,7 +1668,7 @@ def parse_answer_blocks(answer: str, valid_ids: set, chip_map: Optional[Dict[str
             idx += 1
             continue
         # 引文胶囊位置规范：角标与后随标点换位——标点紧跟文字，胶囊放标点之后
-        # （避免胶囊把句号挤到下一行孤悬，对齐深知晓原型"…内容。～出处"形态）
+        # （避免胶囊把句号挤到下一行孤悬，保持"…内容。～出处"形态）
         # 连续角标序列须整体换位（如 [13][14]；），否则标点被夹在两个胶囊中间
         block = re.sub(r"((?:\[\d+\])+)([。；，、！？：；,.])", r"\2\1", block)
         # 1.0.3：Markdown 引用块不单独渲染，但至少剥掉行首 > 前缀，
@@ -1554,7 +1726,7 @@ def group_sections(blocks: List[Dict[str, Any]]) -> Tuple[Optional[str], List[Di
     """按标题层级切分章节卡。返回（报告标题, 章节列表）。
 
     规则：最浅层级标题若唯一且居文首，视为报告标题提出；其下一级为卡片边界。
-    无标题的短公文整篇一卡。
+    无标题的短文本整篇一卡。
     """
     if not blocks:
         return None, [{"title": None, "blocks": []}]
@@ -1715,15 +1887,33 @@ def render_verify_panel(v: Dict[str, Any]) -> str:
     am = list(sc.get("evidence_missing") or [])
     pend = int(sc.get("pending") or 0)
     total = sc["total"]
+    # 1.0.7（#5）：分母可读——本阶段只要求子集时，分母用「本阶段项数」并说明其余项不要求，
+    # 不再出现「4/6」这种看不出分母含义的写法。
+    _req = [str(x) for x in (sc.get("required") or []) if str(x).strip()]
+    _stage_only = bool(_req) and len(_req) < total
+    denom = len(_req) if _stage_only else total
+    # 分子与分母同源：本阶段只要求子集时，只数「本阶段要求项」里通过的，避免出现「5/2」这种怪数
+    _num = (sum(1 for _lb, _it in sc["items"].items()
+                if _lb in set(_req) and _it.get("status") == "pass")
+            if _stage_only else sc["passed"])
     verdict_zh = {"pass": "通过", "fail": "未通过", "pending": "待人工复核",
                   "evidence_missing": "证据不足", "none": "未记录"}
 
+    # 1.0.7（#2 R-1）：自检/核验记录里的 [n] 写的是**输入材料编号**，而报告正文角标与卡片
+    # 用的是重排后的编号。这里按渲染同源的映射改写，避免「自检说 [2] 是甲文、点开 [2] 是乙文」。
+    _idmap = {str(k): str(val) for k, val in ((v.get("id_map") or {}) if isinstance(v, dict) else {}).items()}
+
+    def _remap_ids(text: str) -> str:
+        if not _idmap or not text:
+            return text
+        return re.sub(r"\[(\d+)\]", lambda m: "[" + _idmap.get(m.group(1), m.group(1)) + "]", str(text))
+
     def _item_text(label: str, item: dict) -> str:
         parts = [f"结论：{verdict_zh.get(item.get('status'), '未记录')}"]
-        basis = (item.get("basis") or "").strip()
+        basis = _remap_ids((item.get("basis") or "").strip())
         if basis:
             parts.append(f"依据：{basis[:160]}")
-        ev = [x for x in (item.get("evidence") or []) if x and x != basis][:3]
+        ev = [_remap_ids(x) for x in (item.get("evidence") or []) if x][:3]
         if ev:
             parts.append("证据：" + "；".join(x[:90] for x in ev))
         if item.get("missing"):
@@ -1738,8 +1928,11 @@ def render_verify_panel(v: Dict[str, Any]) -> str:
         clean = not am and not pend
         cls = "ok" if clean else "warn"
         mark = "✓" if clean else "◐"
-        head = f'AI 验收 {sc["passed"]}/{total} 有据'
+        head = (f'AI 验收 {_num}/{denom} 有据（本阶段 {denom} 项）'
+                if _stage_only else f'AI 验收 {_num}/{denom} 有据')
         detail_parts = []
+        if _stage_only:
+            detail_parts.append(f"另 {total - denom} 项本阶段不要求")
         if am:
             detail_parts.append(f"{len(am)} 项证据不足（{'、'.join(am[:3])}{'…' if len(am) > 3 else ''}）")
         if pend:
@@ -1775,24 +1968,14 @@ def render_verify_panel(v: Dict[str, Any]) -> str:
         sc_html = '<div class="vi"><span class="s fail">✗ AI 验收 未执行</span>' \
                   '<span class="d">本次输入没有自检结论，验收轨未执行，报告不放行</span></div>'
 
-    policy = v.get("policy") or {}
-    policy_html = ""
-    if policy:
-        _bits = []
-        _allow = policy.get("official_host_allow_effective") or []
-        _bits.append("官方信源白名单：" + ("、".join(str(x) for x in _allow) if _allow else "未启用"))
-        _bits.append("白名单模式：" + str(policy.get("official_host_allow_mode") or "replace"))
-        _bits.append("引用严格模式：" + ("开" if policy.get("citation_strict_ids") else "关"))
-        policy_html = ('<div class="v-checks" style="margin-top:8px">'
-                       f'<span class="small muted">生效策略 ｜ {" ｜ ".join(esc(b) for b in _bits)}</span></div>')
-
+    # 1.0.5：删除「生效策略」行——内部判定规则（白名单/模式/严格模式）不再展示给用户，
+    # 也不再出现 replace/merge 之类的内部枚举。核验单只保留面向用户的结构结论。
     manual = ""
 
     return f"""
     <div class="verify {state}">
       <div class="v-head"><span class="v-shield">{'✓' if ov['passed'] else '!'}</span>{esc(ov['label'])}{stamp}</div>
       {reasons_html}
-      {policy_html}
       <div class="v-grid">
         <div class="vi" style="grid-column:1/-1"><span class="s none">结构核验</span><span class="d">报告结构自检：依据溯源 / 引用对应 / 材料新旧</span></div>
         {tr_html}{bd_html}{fr_html}{verify_html}
@@ -2006,8 +2189,8 @@ def render_source_card(source: Dict[str, str], for_print: bool = False) -> str:
         note_html = ""
     links = render_source_links(source.get("url"), source.get("policy_url", ""), source.get("snapshot", ""))
     # 关键性行：有文号（接口 policyFiles 匹配）时"文号 · 发文机构/来源 · 日期"，否则"发文机构/来源 · 日期"。
-    # 文号必须是标准格式——政府公文"〔年份〕序号"（杭政函〔2022〕81号）、公告/令类"第X号"
-    # （财政部税务总局公告2023年第19号、主席令第三十五号、国务院令第765号，含汉字数字）；
+    # 文号必须是标准格式——机关公文"〔年份〕序号"（如"…〔2022〕81号"）、公告/令类"第X号"
+    # （如"…公告2023年第19号""主席令…号""国务院令…号"，含汉字数字）；
     # 描述性文字（"XX印发"类自造描述）不显示，当无文号处理。
     _dn = source.get("doc_number") or ""
     _dn = _dn if re.search(r"〔\d{4}〕\s*\d+\s*号|第\s*(?:\d+|[〇零一二三四五六七八九十百千]+)\s*号", _dn) else ""
@@ -3121,11 +3304,15 @@ def render_html(payload: Dict[str, Any], title: str, answer_override: str = "", 
                 snapshot_enabled: bool = True,
                 research_notes: Optional[Dict[str, int]] = None,
                 charts_data: Optional[Dict[str, Any]] = None,
-                stage_label: str = "") -> str:
+                stage_label: str = "", stage_id: str = "") -> str:
     # search_meta.calls（每路调用增量）在 unwrap 前捕获——unwrap 会把 content 外层剥掉（1.6.0）
     _calls_meta = payload.get("search_meta") if isinstance(payload.get("search_meta"), dict) else {}
     payload = unwrap(payload)
     answer = normalize_citations(answer_override) if answer_override.strip() else extract_answer(payload)
+    # 1.0.7（rev4）：指纹必须绑定**业务侧能复算的文本**——标题升格（下面几行会给答案加 `# 标题`）
+    # 是渲染器单方面的呈现变换，若把它算进 answer_digest，业务侧（对原始答案算）就会永远 stale
+    # （PPT 复测：raw / +换行 / normalize / strip 四种写法全判不一致）。故在升格前留一份快照。
+    _digest_answer = answer
     # 无 markdown 标题的答案：首个非空行若为短标题形态（≤60 字、非列表/表格/标题语法、
     # 不以句读结尾），升格为 `# 标题` 行——文头标题、章节卡、TOC、图表锚点全链路随 heading
     # 自然工作，标题行不再在正文重复渲染（2026-10-14 修复：实测纯文本首行答案的报告页
@@ -3138,15 +3325,21 @@ def render_html(payload: Dict[str, Any], title: str, answer_override: str = "", 
             _rest = answer[answer.index(_first) + len(_first):].lstrip("\n")
             answer = f"# {_first}\n{_rest}"
     sources = align_sources_to_answer(answer, extract_sources(payload, snapshot_enabled=snapshot_enabled))
-    # 角标按首次出现顺序重排为 1..N（含材料卡同步重编号与未引用分组），WorkBuddy 实测反馈要求
-    answer, sources = renumber_citations(answer, sources)
+    # 角标按首次出现顺序重排为 1..N（含材料卡同步重编号与未引用分组），宿主实测反馈要求
+    # C-1：证据指纹的身份键必须在**重排前**采集——重排会把 id 改成报告角标号（会漂移），
+    # 这里用材料原始编号作为 article_id，供 trust_digest 在「无 URL」时兜底区分。
+    _evidence_items = [{"article_id": str(src.get("article_id") or src.get("id") or ""),
+                        "url": src.get("url") or ""} for src in sources]
+    answer, sources, _id_map, _cited_map = renumber_citations_with_map(answer, sources)
     # 1.0.2：内容判断全部归 AI——渲染器不做任何"某句是否被原文支持"的判断，
     # 只保证结构（角标绑定、摘录可比对、不可引用材料不作依据、自检有据）。
     used = citation_ids(answer)
     generated_at = generated_at or datetime.now()
     generated = generated_at.strftime("%Y-%m-%d %H:%M")
 
-    verification = compute_verification(answer, sources, payload, generated_at)
+    verification = compute_verification(answer, sources, payload, generated_at, stage=stage_id,
+                                         id_map=_cited_map, evidence_items=_evidence_items,
+                                         digest_answer=_digest_answer)
     # 1.0.2 两轨验收：不合格不进交付——结构不合格或 AI 验收未通过时直接退出，不生成 HTML。
     # 交付物只有"合格"这一种形态；发现问题就修复后重跑，而不是把问题交给用户。
     if not verification["overall"]["passed"]:
@@ -3169,6 +3362,10 @@ def render_html(payload: Dict[str, Any], title: str, answer_override: str = "", 
         )
     chip_map = build_chip_data(sources)
     blocks, _ = parse_answer_blocks(answer, {s["id"] for s in sources}, chip_map)
+    # 1.0.7（#3 R-5）：页眉「正文实际引用 N 处」改为**页面实际可见角标数**。
+    # 此前按 answer 里的裸标记计数：块级去重（同一段内同一材料只保留最后一次角标）与
+    # 标题内角标剥离后，实际渲染出的角标更少——法律实测「声明 42 / 可见 33」。
+    process_stats["n_cite_marks"] = sum(str(b.get("html") or "").count('<sup class="cite') for b in blocks)
     # 胶囊内表格数据汇总（span 内静态表格会被解析器拆散，改为页尾 JSON + 展开时 JS 注入）
     jb_tables: Dict[str, str] = {}
     for cid, jb in chip_map.items():
@@ -3189,7 +3386,7 @@ def render_html(payload: Dict[str, Any], title: str, answer_override: str = "", 
         if question_text and question_text != display_title else ""
     )
 
-    # 注入 JSON 转义（1.6.0，对齐公文写作 3.9.0）：< > & 全量转 \uXXXX 转义——既防
+    # 注入 JSON 转义（1.6.0）：< > & 全量转 \uXXXX 转义——既防
     # </script> 提前闭合，也防 <!-- / <script 序列触发怪异解析；JSON.parse 原生可逆。
     def _json_for_html(obj: Any) -> str:
         return (json.dumps(obj, ensure_ascii=False)
@@ -3202,6 +3399,17 @@ def render_html(payload: Dict[str, Any], title: str, answer_override: str = "", 
     export_payload = {"title": display_title, "markdown": strip_citation_markers(answer)}
     export_json = _json_for_html(export_payload)
     export_script = f'<script type="application/json" id="doc-export">{export_json}</script>\n' 
+    # 1.0.7（#18）：导出「输入编号 → 报告编号」映射。产品侧的「引用对照表 / 自检回写」用的是
+    # 输入材料编号，而报告正文角标与卡片锚点用的是重排后编号；不给映射就只能用旧编号（公文实测 26/33 对不上）。
+    _cm_sorted = sorted((_id_map or {}).items(),
+                        key=lambda kv: (int(kv[0]) if str(kv[0]).isdigit() else 10 ** 9, str(kv[0])))
+    cite_map_payload = {
+        "kernel_version": KERNEL_VERSION,
+        "note": "输入材料编号 → 报告可见编号（正文角标与卡片锚点同源）；未引用材料给面板锚点号",
+        "map": {str(k): str(v) for k, v in _cm_sorted},
+    }
+    cite_map_script = (f'<script type="application/json" id="citation-map">'
+                       f'{_json_for_html(cite_map_payload)}</script>\n')
 
     meta_bits = []
     if process_stats["n_searches"]:
@@ -3342,7 +3550,7 @@ def render_html(payload: Dict[str, Any], title: str, answer_override: str = "", 
 {render_toc(sections, chart_toc)}
 
 <div class="ev-panel" id="ev-pop" hidden></div>
-{export_script}{jb_tables_script}<div class="cite-mask" aria-hidden="true"></div>
+{export_script}{cite_map_script}{jb_tables_script}<div class="cite-mask" aria-hidden="true"></div>
 <div class="cite-modal" role="dialog" aria-label="引用依据">
   <div class="cite-modal-head"><b>引用依据</b><button class="cite-modal-close" type="button">收起</button></div>
   <div class="cite-modal-body"></div>
@@ -3366,12 +3574,24 @@ def renumber_citations(answer: str, sources: List[Dict[str, str]]) -> Tuple[str,
     被引用的材料按新编号排在前面（编号与正文角标一一对应，used=True）；
     未引用召回材料移入"未引用素材"分组（used=False，不占角标编号，锚点用独立递增号）。
     """
+    _answer, _sources, _map, _cited_map = renumber_citations_with_map(answer, sources)
+    return _answer, _sources
+
+
+def renumber_citations_with_map(answer: str, sources: List[Dict[str, str]]
+                                ) -> Tuple[str, List[Dict[str, str]], Dict[str, str], Dict[str, str]]:
+    """同 `renumber_citations()`，额外返回两套映射（1.0.7 #2/#18）。
+
+    - 全量映射：输入编号 → 报告编号（含未引用材料的面板锚点号），供 `citation_map` 导出；
+    - 已引用映射：只含正文真正引用的材料，供**自检/核验记录改写**——未引用材料的号是面板
+      锚点而不是引用号，把自检里的 `[n]` 改成面板号会产生「指向一个未被引用的材料」的假象
+      （审核 2026-12-15 观察 1）。
+    """
     # 1.0.3：严格模式下只重排本次材料集合内的角标，集合外的 [n]（文号/条款序号）原样保留
     cited_order = citation_ids(answer, {s["id"] for s in sources} if citation_strict() else None)
     if not cited_order:
-        for s in sources:
-            s["used"] = False
-        return answer, sources
+        # 观察 2（审核 2026-12-15）：不要改写入参——返回副本，调用方传入的 sources 保持原样
+        return answer, [dict(s, used=False) for s in sources], {}, {}
     mapping = {old: str(new) for new, old in enumerate(cited_order, start=1)}
     answer = re.sub(r"\[(\d+)\]", lambda m: "[" + mapping.get(m.group(1), m.group(1)) + "]", answer)
     by_old: Dict[str, Dict[str, str]] = {}
@@ -3396,8 +3616,10 @@ def renumber_citations(answer: str, sources: List[Dict[str, str]]) -> Tuple[str,
         s2["used"] = False
         # 未引用材料 id 一并改为面板锚点号，避免旧编号与重排后的角标空间撞号
         s2["id"] = str(next_panel)
+        mapping[s["id"]] = str(next_panel)
         rest.append(s2)
-    return answer, cited_sorted + rest
+    cited_map = {old: mapping[old] for old in cited_order if old in mapping}
+    return answer, cited_sorted + rest, mapping, cited_map
 
 
 def align_sources_to_answer(answer: str, sources: List[Dict[str, str]]) -> List[Dict[str, str]]:
@@ -3495,7 +3717,8 @@ def main() -> None:
     apply_config(load_config(_prescan_config_option(sys.argv[1:])))
 
     parser = argparse.ArgumentParser(description=brand_text("argparse_desc"))
-    parser.add_argument("input_json", help="通用 JSON（materials 数组 + answer）。接口/merge 产物请先用 build_report_input.py 转换")
+    parser.add_argument("input_json", nargs="?", help="通用 JSON（materials 数组 + answer）。接口/merge 产物请先用 build_report_input.py 转换")
+    parser.add_argument("--contract", action="store_true", help="输出机器可读契约 JSON（版本/退出码表/阶段支持/required_labels 形态/5 脚本 SHA/config schema）后退出，不渲染报告")
     parser.add_argument("--run", help="本次运行的独立目录（必须在 Skill 安装目录之外；相对产物落在该目录）")
     parser.add_argument("--output", help="输出 HTML 文件名；相对名落在 --run 目录，绝对路径也必须在 Skill 目录之外。内部重跑直接覆盖同名文件（交付版本编号由 deliver_outputs 在用户目录处理）")
     parser.add_argument("--config", help="业务 Skill 配置 JSON（品牌/通道/自检标签/双版/图表/域内核验）；不传用通用默认值")
@@ -3512,6 +3735,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.config:
         apply_config(load_config(args.config))
+    if args.contract:
+        # 1.0.4：纯只读出口，不要求输入文件、不写任何产物
+        print_contract()
+        return
+    if not args.input_json:
+        parser.error("缺少 input_json（除非使用 --contract）")
 
     try:
         run_dir = resolve_run_dir(args.run) if args.run else None
@@ -3648,7 +3877,8 @@ def main() -> None:
                     snapshot_enabled=snapshot_enabled,
                     research_notes=research_notes,
                     charts_data=charts_data,
-                    stage_label=stage_label),
+                    stage_label=stage_label,
+                    stage_id=(args.stage or "")),
         encoding="utf-8")
     print(f"已生成：{output}")
 

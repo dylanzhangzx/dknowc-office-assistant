@@ -1,6 +1,7 @@
 # Generate 生成演示稿 · 运行时权威
 
 > 由主入口 `SKILL.md` 的「任务路由」选定 Generate 路线后加载。本文件拥有 Step 1-9 的执行顺序、确认门与强制命令。
+> 路径约定：`{skillDir}` = **综合包根**（含根 `SKILL.md` 的目录），模块脚本写 `{skillDir}/ppt-assistant/scripts/…`，公共脚本写 `{skillDir}/common/…`。
 
 **主管线**：
 
@@ -22,7 +23,7 @@
 ## Step 1 初始化门禁
 
 ```bash
-python3 {skillDir}/scripts/initialize.py
+python3 {skillDir}/common/initialize.py
 ```
 
 - 基础依赖（`python3`/`requests`）缺失：暂停全部能力，按提示处理。
@@ -36,7 +37,7 @@ python3 {skillDir}/scripts/initialize.py
 3. 用户确认后执行，**统一走脚本通道**（`trusted_search.py`，MCP 通道已停用）：每路独立 `--output`，单批不超过 4 路，单次调用内后台并行、`wait` 全部结束后逐路检查结果；失败的路单独串行重试一次，不得整批反复重发；任意一路额度用尽即整批停止按额度规则处理；平台或接口明显限流〔多路同时报错〕时回退逐路串行。**每路结果即时落地是并行的前提**：每路返回后立即单独落盘并校验该 JSON（文件存在且业务码正常），未落盘校验通过前不得发起下一路；**禁止"先把结果攒在对话里、等整批完成后统一落盘"**——宿主对工具结果有清理机制，延迟落盘的结果会过期无法读取。"上一批完成"的定义＝每路 JSON 文件存在且校验通过，不以调用已返回为准；落盘失败当场重写，从执行轨迹恢复属最后手段、非常规路径。
 
 ```bash
-python3 {skillDir}/scripts/trusted_search.py "检索问题" --search-type 单值 --service-area 单个地域 --eff-time 单个时间点 --json-only --output official-docs/search-results/NN_语义名.json
+python3 {skillDir}/ppt-assistant/scripts/trusted_search.py "检索问题" --search-type 单值 --service-area 单个地域 --eff-time 单个时间点 --json-only --output official-docs/search-results/NN_语义名.json
 ```
 
 **V2 检索通道（v1.4.0 起）**：端点为可信搜索 V2，`--search-type` **每次调用必填单值**——按素材类型映射：**政策依据路传 `policy`**（文章级发文字号基本只在 policy 路返回）、**数据支撑与参考案例路传 `govSite`**（`affair`/`qa` 实测 0 篇不用，`private` 未开通）；**混传报错**——需要多类来源就分路调用后合并（混传会共用结果名额、稀释政策文件与文号覆盖）。默认参数已定档 `segmentCount=4`、`MaterialLength=18000`（受控实测最优，一般不改）；成功判定 `ret==0 且 content.code==200`，业务错误（HTTP 200 + 中文 msg）不落盘直接按报错处理。
@@ -54,13 +55,13 @@ python3 {skillDir}/scripts/trusted_search.py "检索问题" --search-type 单值
 
 1. **阶段二（可信联网）**：独立调用（不与库内路混传）：
    ```bash
-   python3 {skillDir}/scripts/trusted_search.py "<用户主题相关的检索词>" --search-channel webSearch --json-only --output official-docs/search-results/NN_web.json
+   python3 {skillDir}/ppt-assistant/scripts/trusted_search.py "<用户主题相关的检索词>" --search-channel webSearch --json-only --output official-docs/search-results/NN_web.json
    ```
    返回真实互联网网页正文段落＋源网址（可溯源到原段）；联网路材料自动标 `非官方来源`、带 `数据权威性`，报告自动打「非官方来源」徽标。
 2. **阶段三（宿主 WebSearch）**：阶段二零结果、只覆盖相反方向、或核心事实仍无支撑时，用宿主自带 WebSearch 检索（用户主题＋定向变体），把原始结果按契约落 JSON（`{"query": "...", "results": [{"title","url","content","published_at","source"}]}`，无摘录的条目会被丢弃），然后转换合并：
    ```bash
-   python3 {skillDir}/scripts/websearch_convert.py official-docs/search-results/NN_websearch_raw.json -o official-docs/search-results/NN_websearch.json
-   python3 {skillDir}/scripts/merge_search_results.py      --input official-docs/search-results/NN_政策.json --search-key "政策依据路"      --input official-docs/search-results/NN_数据.json --search-key "数据支撑路"      --input official-docs/search-results/NN_web.json --search-key "公开资料补充"      --input official-docs/search-results/NN_websearch.json --search-key "公开资料补充"      --output official-docs/search-results/merged.json
+   python3 {skillDir}/ppt-assistant/scripts/websearch_convert.py official-docs/search-results/NN_websearch_raw.json -o official-docs/search-results/NN_websearch.json
+   python3 {skillDir}/ppt-assistant/scripts/merge_search_results.py      --input official-docs/search-results/NN_政策.json --search-key "政策依据路"      --input official-docs/search-results/NN_数据.json --search-key "数据支撑路"      --input official-docs/search-results/NN_web.json --search-key "公开资料补充"      --input official-docs/search-results/NN_websearch.json --search-key "公开资料补充"      --output official-docs/search-results/merged.json
    ```
    **阶段二产物 `NN_web.json` 必须一并传给 merge**（没有阶段三产物时只传库内路＋阶段二路）——漏传会导致联网路材料不进材料池与报告。
 3. **使用纪律**：
@@ -72,7 +73,7 @@ python3 {skillDir}/scripts/trusted_search.py "检索问题" --search-type 单值
 
 ## Step 4 提纲版溯源核验报告（执行过检索时必做）
 
-把提纲固化为**带角标的答案文件**并生成提纲版报告——与成稿版同一渲染内核（上游「溯源核验报告生成器」1.0.2 通用内核 + 本包 `config/trace_report.final.json`）、同一形式，让用户在确认结构方案的同时逐条核验事实依据。编制规范见 [`references/material_usage.md`](../references/material_usage.md) 第三节。
+把提纲固化为**带角标的答案文件**并生成提纲版报告——与成稿版同一渲染内核（上游「溯源核验报告生成器」1.0.6 通用内核 + 本包 `config/trace_report.final.json`）、同一形式，让用户在确认结构方案的同时逐条核验事实依据。编制规范见 [`references/material_usage.md`](../references/material_usage.md) 第三节。
 
 **运行目录（1.7.0 起）**：报告管线把中间产物与报告写在会话工作区的独立运行目录，**不得写进 skill 安装目录**（脚本会直接拒绝）：
 
@@ -89,7 +90,7 @@ mkdir -p "$RUN"
 
 ```bash
 # ① 检索/merge 产物 → 通用 JSON（build_trace_input = 上游统一入口 + 本产品透传）
-python3 {skillDir}/scripts/build_trace_input.py official-docs/search-results/NN_语义名.json \
+python3 {skillDir}/ppt-assistant/scripts/build_trace_input.py official-docs/search-results/NN_语义名.json \
   --run "$RUN" --output input_outline.json \
   --answer-file official-docs/search-results/<项目短名>_outline.md \
   --question "<用户原始需求全文>" \
@@ -112,7 +113,7 @@ python3 {skillDir}/common/trace-report/scripts/render_trace_html.py "$RUN/input_
 6. **宿主环境交付（桌面宿主等）**：报告生成后立即运行交付复制，向用户展示 `delivered` 路径（宿主只展示工作区文件，**不得向用户展示 skill 内部路径**）：
 
 ```bash
-python3 {skillDir}/scripts/deliver_outputs.py "$RUN/<演示名>_提纲核验报告.html"
+python3 {skillDir}/ppt-assistant/scripts/deliver_outputs.py "$RUN/<演示名>_提纲核验报告.html"
 ```
 
 按返回 JSON 处理：全部 `copied=true` → 向用户展示 `delivered` 路径；`need_dest=true` → 用 `--dest <宿主工作区目录>` 重跑后再展示。
@@ -148,8 +149,8 @@ SVG 创作严格遵循 [`references/material_usage.md`](../references/material_u
 节奏：**P01 完成后即请用户确认首页**——宿主环境（桌面宿主等）或用户无法直接查看 SVG 时，用预览脚本生成 HTML 预览页并复制到宿主工作区，请用户在预览页确认：
 
 ```bash
-python3 {skillDir}/scripts/preview_slide_html.py <项目名>
-python3 {skillDir}/scripts/deliver_outputs.py official-docs/output/<项目名>_pages_preview.html
+python3 {skillDir}/ppt-assistant/scripts/preview_slide_html.py <项目名>
+python3 {skillDir}/ppt-assistant/scripts/deliver_outputs.py official-docs/output/<项目名>_pages_preview.html
 ```
 
 本地环境可让用户直接打开 SVG 或预览页；也可以先跑一次首页质检。确认后其余页不间断写完；全部页面完成后可用同一脚本重新生成全页预览（覆盖旧文件）供用户快速翻阅。写完顺手把页面引用的素材ID核对一遍。
@@ -160,10 +161,10 @@ python3 {skillDir}/scripts/deliver_outputs.py official-docs/output/<项目名>_p
 
 ```bash
 # 质检（quick 无锁模式；--stage final --json 生成正式报告，导出的前置条件）
-python3 {skillDir}/scripts/svg_quality_checker.py projects/<项目名> --quick-generate --stage final --json
+python3 {skillDir}/ppt-assistant/scripts/svg_quality_checker.py projects/<项目名> --quick-generate --stage final --json
 
 # 编译导出（原生 DrawingML）
-uv run --with python-pptx --with XlsxWriter python3 {skillDir}/scripts/svg_to_pptx.py projects/<项目名> --quick-generate -o "projects/<项目名>/exports/<演示名>.pptx"
+uv run --with python-pptx --with XlsxWriter python3 {skillDir}/ppt-assistant/scripts/svg_to_pptx.py projects/<项目名> --quick-generate -o "projects/<项目名>/exports/<演示名>.pptx"
 ```
 
 注意：导出脚本要求先存在**通过的 final 质检报告**（`validation/svg_quality_report.json`），所以质检必须带 `--stage final --json` 且退出码为 0，再执行导出。首页确认阶段用 `--stage first-page` 做单页快速检查（不带 `--stage` 时脚本默认按 `final` 全量处理）。
@@ -185,7 +186,7 @@ uv run --with python-pptx --with XlsxWriter python3 {skillDir}/scripts/svg_to_pp
 
 ```bash
 # ① 检索/merge 产物 → 通用 JSON（成稿版）
-python3 {skillDir}/scripts/build_trace_input.py official-docs/search-results/NN_xxx.json \
+python3 {skillDir}/ppt-assistant/scripts/build_trace_input.py official-docs/search-results/NN_xxx.json \
   --run "$RUN" --output input_final.json \
   --answer-file official-docs/search-results/<项目短名>_answer.txt \
   --question "<用户原始需求全文>" \
@@ -234,7 +235,7 @@ python3 {skillDir}/common/trace-report/scripts/render_trace_html.py "$RUN/input_
 - **宿主环境交付（桌面宿主等）：交付前一律运行交付复制**（宿主只展示工作区文件，**不得向用户展示 skill 内部路径**）：
 
 ```bash
-python3 {skillDir}/scripts/deliver_outputs.py \
+python3 {skillDir}/ppt-assistant/scripts/deliver_outputs.py \
   "projects/<项目名>/exports/<演示名>.pptx" \
   "projects/<项目名>/exports/<演示名>_提纲核验报告.html" \
   "projects/<项目名>/exports/<演示名>_成稿核验报告.html"

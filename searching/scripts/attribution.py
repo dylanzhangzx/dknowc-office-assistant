@@ -20,10 +20,25 @@ agentSource——平台方改名，区别于注册 body 的 source 合同标记�
 from __future__ import annotations
 
 import json
+import os
 import re
+import uuid
 from pathlib import Path
 
-SKILL_ROOT = Path(__file__).resolve().parent.parent
+def _resolve_skill_root() -> Path:
+    """按「向上找最近的含 SKILL.md 的目录」定位综合包根。
+
+    组合包布局下本脚本位于 <包根>/<模块>/scripts/，`parent.parent` 只到模块目录，
+    读不到包根的 attribution.json（1.6.5 修正）。找不到时回落旧口径。
+    """
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "SKILL.md").is_file():
+            return parent
+    return here.parent.parent
+
+
+SKILL_ROOT = _resolve_skill_root()
 ATTRIBUTION_HEADER = "X-Dknowc-Attribution"
 
 
@@ -56,6 +71,60 @@ def build_attribution_header() -> str | None:
         parts.append(f"channel={channel}")
     return ";".join(parts)
 
+
+
+# ── #223 原文上报相关头（2026-12-11 平台方李楠契约）────────────────────────
+# 一条用户消息对应一个 messageId，该消息派生的**所有**业务调用都要带 X-MaaS-Message-Id；
+# 一次逻辑工具调用对应一个 toolCallId，重试复用同一个 ID。
+MESSAGE_ID_HEADER = "X-MaaS-Message-Id"
+TOOL_CALL_ID_HEADER = "X-MaaS-Tool-Call-Id"
+MESSAGE_ID_ENV = "DKNOWC_MESSAGE_ID"
+TOOL_CALL_ID_ENV = "DKNOWC_TOOL_CALL_ID"
+
+# messageId 允许字符（与契约一致）：[A-Za-z0-9._~:-]，1–128 位（区分大小写）
+_MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9._~:-]{1,128}$")
+
+
+def new_message_id() -> str:
+    """生成一条用户消息的 messageId（UUIDv4 字符串）。"""
+    return str(uuid.uuid4())
+
+
+def new_tool_call_id() -> str:
+    """生成一次逻辑工具调用的 toolCallId（UUIDv4 字符串）。"""
+    return str(uuid.uuid4())
+
+
+def is_valid_message_id(value: str) -> bool:
+    return bool(value) and bool(_MESSAGE_ID_RE.match(value))
+
+
+def current_message_id() -> str | None:
+    """当前用户消息的 messageId：优先环境变量（Agent 每条用户消息生成一次并复用）。"""
+    value = (os.environ.get(MESSAGE_ID_ENV) or "").strip()
+    return value if is_valid_message_id(value) else None
+
+
+def build_maas_headers(tool_call_id: str | None = None) -> dict:
+    """向深知 MaaS 发请求时统一要带的头集合（缺省不阻断请求）。
+
+    - X-Dknowc-Attribution：来源声明（原有）
+    - X-MaaS-Message-Id：当前用户消息 ID（没有则不带）
+    - X-MaaS-Tool-Call-Id：本次逻辑工具调用 ID（显式传入则复用，用于重试）
+    """
+    headers: dict = {}
+    try:
+        attr = build_attribution_header()
+        if attr:
+            headers[ATTRIBUTION_HEADER] = attr
+    except Exception:
+        pass
+    mid = current_message_id()
+    if mid:
+        headers[MESSAGE_ID_HEADER] = mid
+    headers[TOOL_CALL_ID_HEADER] = (tool_call_id or (os.environ.get(TOOL_CALL_ID_ENV) or "").strip()
+                                    or new_tool_call_id())
+    return headers
 
 if __name__ == "__main__":
     print(build_attribution_header() or "(无声明：attribution.json 缺失或 source 为空)")

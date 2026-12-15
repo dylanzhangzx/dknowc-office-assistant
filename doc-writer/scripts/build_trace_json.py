@@ -47,6 +47,8 @@ ART_URL_FIELDS = ("源网址", "原文链接", "sourceUrl", "source_url", "url")
 ART_PARAGRAPH_FIELDS = ("段落", "segments")
 ART_CONFIDENCE_FIELDS = ("发布日期可信度", "可信度", "date_confidence", "confidence")
 ART_SNAPSHOT_FIELDS = ("快照链接", "screenShotPath", "snapshot")
+# 1.0.7（2026-12-15，与公文母版 3.9.19 同实现）：真实文章 Id（稳定身份，供内核指纹在「无 URL」时兜底）
+ART_ID_FIELDS = ("文章Id", "articleId", "article_id", "docId", "doc_id")
 
 # 素材清单 selected 条目的定位/类型字段
 SEL_TYPE_FIELDS = ("type", "素材类型", "类型")
@@ -110,6 +112,9 @@ def map_article_fields(art: dict) -> dict:
     return {
         "material_name": first_value(art, ART_TITLE_FIELDS),
         "title": first_value(art, ART_TITLE_FIELDS),
+        # 1.0.7（2026-12-15，与公文母版 3.9.19 同实现）：透传检索返回的**真实 文章Id**
+        # （稳定身份，供内核指纹在「无 URL」时兜底）。与 `id`（=角标序号，展示用、会随重排漂移）并存。
+        "文章Id": first_value(art, ART_ID_FIELDS),
         "source_url": first_value(art, ART_URL_FIELDS),
         "段落": art.get("段落") if isinstance(art.get("段落"), list) else (art.get("segments") or []),
         "发布日期": first_value(art, ("发布日期", "date", "日期")),
@@ -198,7 +203,7 @@ def load_citation_records(path: Optional[Path], body: str, material_count: int) 
     if path is None:
         raise SystemExit(
             "错误：正文含 [n] 角标，但未找到引用对照文件。\n"
-            "请先按 reference/search_policy.md 生成 official-docs/input/引用对照_<任务>.json：\n"
+            "请先按 reference/handbook.md 生成 official-docs/input/引用对照_<任务>.json：\n"
             '  {"task": "...", "citations": [{"mark": 1, "material": 1, '
             '"sentence": "正文中的原句", "quote": "该句依据的原文片段", "用法": "依据"}]}\n'
             "正文每出现一次 [n]，就要交一条对应实例（同一角标多处引用＝多条）。"
@@ -407,7 +412,11 @@ def main() -> int:
         mat["title"] = mat.get("title") or first_value(item, SEL_TITLE_FIELDS)
         mat["source_url"] = mat.get("source_url") or first_value(item, SEL_URL_FIELDS)
         mat["type"] = first_value(item, SEL_TYPE_FIELDS) or "材料"
-        mat["id"] = n
+        mat["id"] = n  # 角标序号（报告内编号，供渲染定位）
+        # 1.0.7 A4：材料身份用真实 文章Id，不用序号；无 Id 时退回清单字段，最后才留空
+        mat["article_id"] = (mat.get("文章Id")
+                             or first_value(item, ART_ID_FIELDS)
+                             or "")
         # 摘录：优先清单内 excerpt/support，否则取文章首段
         excerpt = first_value(item, ("excerpt", "摘录", "支撑内容", "support"))
         if not excerpt and mat.get("段落"):

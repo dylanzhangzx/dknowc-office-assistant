@@ -52,9 +52,7 @@
       "口径一致"
     ]
   },
-  "official_host_allow": [
-    "mpfa.org.hk"
-  ],
+  "official_host_allow": [],
   "stage": {
     "enable": true,
     "labels": {

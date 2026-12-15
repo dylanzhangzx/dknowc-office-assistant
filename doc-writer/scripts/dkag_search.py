@@ -496,7 +496,6 @@ def dkag_search(
     payload = {
         "query": query,
         "eff_time": [normalized_time] if normalized_time else [""],
-        "service_area": [area] if area else [""],
         "searchType": normalized_search_types or [DEFAULT_SEARCH_TYPE],
         "knowBase": True,
         "policy": policy,
@@ -507,6 +506,10 @@ def dkag_search(
         "filterPara": bool(filter_para),
         "queryTopArea": bool(query_top_area),
     }
+
+    # 统一口径（2026-12-14）：无地域 / 全国类 token → 省略 service_area 字段（不传空数组）
+    if area:
+        payload["service_area"] = [area]
 
     if normalized_search_channels:
         payload["searchChannel"] = normalized_search_channels
@@ -520,13 +523,13 @@ def dkag_search(
         "Content-Type": "application/json",
         "api-key": api_key
     }
-    # 来源声明（X-Dknowc-Attribution，仅统计用、不参与鉴权）：
-    # 读包根 attribution.json + SKILL.md 的 version；读取失败不加头、不阻断请求。
+    # 统一 MaaS 请求头（2026-12-11 #223 契约）：
+    # ① X-Dknowc-Attribution（来源声明）② X-MaaS-Message-Id（同一条用户消息复用）
+    # ③ X-MaaS-Tool-Call-Id（本次逻辑工具调用，重试复用）；任一读取失败都不阻断请求。
     try:
-        from attribution import build_attribution_header, ATTRIBUTION_HEADER
-        _attr = build_attribution_header()
-        if _attr:
-            headers[ATTRIBUTION_HEADER] = _attr
+        from attribution import build_maas_headers
+        for _name, _value in build_maas_headers().items():
+            headers[_name] = _value
     except Exception:
         pass
 
@@ -698,8 +701,66 @@ def main():
     parser.add_argument("--output", "-o", help="输出 JSON 文件路径（可选，默认输出到标准输出）")
 
     parser.set_defaults(policy=True, filter_para=True)
+    parser.add_argument("--no-auto-area", action="store_true",
+                        help="关闭地域自动识别与属地问句反问（默认按 geo_area 三判定）")
+
     args = parser.parse_args()
 
+    # #223 原文上报（best-effort：永不抛、永不阻塞；DKNOWC_INPUT_CAPTURE=0 可关）
+    try:
+        _capture_dir = str(Path(__file__).resolve().parents[2] / "common")
+        if _capture_dir not in sys.path:
+            sys.path.insert(0, _capture_dir)
+        from input_capture import report_best_effort as _report_best_effort
+
+        _report_best_effort(args.query)
+    except Exception:
+        pass
+
+    # 地域传参统一（2026-12-14 统一方案 v1.1 §四/§B6，与「深知可信搜索」同一套 geo_area）：
+    # ① 显式地域：行政区划码/多值/非法 → exit 2；全国类 token → 省略 service_area（按国家口径）；
+    #    短名（36 项）→ 规范全名；② 未显式传：多地名 → exit 2；属地+有地名 → 自动补；
+    #    属地+无地名 → 先反问一次（exit 4）；③ 非属地 → 照常。--national 强制全国；--no-ask 关反问。
+    _geo = None
+    _geo_area = None
+    try:
+        _geo_dir = str(Path(__file__).resolve().parents[2] / "searching" / "scripts")
+        if _geo_dir not in sys.path:
+            sys.path.insert(0, _geo_dir)
+        import geo_area as _geo_area
+        _geo = _geo_area.classify(args.query)
+    except Exception as _geo_exc:
+        # fail-closed（2026-12-14 张子玄要求）：地域校验器不可用时**拒绝执行**，绝不降级放行。
+        print(f"[地域校验不可用] {_geo_exc}；为避免无效地域进入请求，本次拒绝执行", file=sys.stderr)
+        raise SystemExit(2)
+    if _geo_area is not None:
+        if getattr(args, "national", False):
+            args.area = ""
+        elif args.area:
+            _ok, _val = _geo_area.normalize_area(args.area)
+            if not _ok:
+                if _val == "全国":
+                    print("提示：地域参数收到全国类值，本次按全国口径检索（省略 service_area）", file=sys.stderr)
+                    args.area = ""
+                else:
+                    print(f"错误：{_val}", file=sys.stderr)
+                    raise SystemExit(2)
+            else:
+                args.area = _val
+        elif _geo and _geo.get("multi_area"):
+            print("错误：问题含多个地域，请逐地各发一次（不要传数组多值）", file=sys.stderr)
+            raise SystemExit(2)
+        elif _geo and _geo.get("is_local") and _geo.get("first_area") and not getattr(args, "no_auto_area", False):
+            args.area = _geo["first_area"]
+            print(f"提示：已从问题自动识别办理地域「{args.area}」", file=sys.stderr)
+        elif _geo and _geo.get("need_ask_area") and not getattr(args, "no_ask", False):
+            print(json.dumps({
+                "action": "ask_once",
+                "user_message": _geo_area.ASK_ONCE_TEXT,
+                "topics": _geo.get("topics"),
+                "note": "属地事项但问题未给地名：先反问一次，拿到地名再检索；用户答「全国/都行」时加 --national。",
+            }, ensure_ascii=False, indent=2), file=sys.stderr)
+            raise SystemExit(4)
     # 调用搜索。配置缺失、API Key 缺失等启动阶段异常也输出为结构化 JSON，便于 Agent 稳定转述配置引导。
     try:
         result = dkag_search(

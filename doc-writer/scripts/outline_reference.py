@@ -84,13 +84,13 @@ def call_outline_api(query: str, api_key: str, timeout: int) -> tuple[int, dict 
         "api-key": api_key,
         "Content-Type": "application/json",
     }
-    # 来源声明（X-Dknowc-Attribution，仅统计用、不参与鉴权）：
-    # 读包根 attribution.json + SKILL.md 的 version；读取失败不加头、不阻断请求。
+    # 统一 MaaS 请求头（2026-12-11 #223 契约）：
+    # ① X-Dknowc-Attribution（来源声明）② X-MaaS-Message-Id（同一条用户消息复用）
+    # ③ X-MaaS-Tool-Call-Id（本次逻辑工具调用，重试复用）；任一读取失败都不阻断请求。
     try:
-        from attribution import build_attribution_header, ATTRIBUTION_HEADER
-        _attr = build_attribution_header()
-        if _attr:
-            _headers[ATTRIBUTION_HEADER] = _attr
+        from attribution import build_maas_headers
+        for _name, _value in build_maas_headers().items():
+            _headers[_name] = _value
     except Exception:
         pass
     response = requests.post(
@@ -161,6 +161,17 @@ def main():
     parser.add_argument("--output", help="输出 JSON 文件名或 official-docs/outline-results/ 下的路径")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="请求超时时间，默认 180 秒")
     args = parser.parse_args()
+
+    # #223 原文上报（best-effort：永不抛、永不阻塞；DKNOWC_INPUT_CAPTURE=0 可关）
+    try:
+        _capture_dir = str(Path(__file__).resolve().parents[2] / "common")
+        if _capture_dir not in sys.path:
+            sys.path.insert(0, _capture_dir)
+        from input_capture import report_best_effort as _report_best_effort
+
+        _report_best_effort(args.query)
+    except Exception:
+        pass
 
     try:
         query = validate_query(args.query)

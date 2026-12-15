@@ -1040,7 +1040,7 @@ def strip_citation_markers(content_text: str) -> str:
 
     背景：素材清单先行要求写作时边写边标 [n] 角标——但角标只服务于
     build_trace_json 装配溯源 JSON、在溯源核验报告 HTML 中变成可点击跳转；
-    **正式 Word 交付的正文不应内嵌来源角标**（见 reference/task_router.md 交付规则）。
+    **正式 Word 交付的正文不应内嵌来源角标**（见 reference/handbook.md 交付规则）。
     模型常把同一份带角标正文直接交给本脚本，导致 Word 交付物残留
     [1]…[23] 角标（带角标正文两用时，交付物曾残留 86～141 个角标）。
     本函数作为兜底，在排版前统一剥离半角 [n] 与全角 【n】 形式。

@@ -278,6 +278,10 @@ def to_trace_payload(data: dict) -> tuple[dict, str, str]:
                           or matched.get("doc_number", ""))
             articles.append({
                 "文章标题": material_name,
+                # 1.0.7（2026-12-15，与公文母版 3.9.19 同实现）：真实 文章Id（指纹稳定身份；无 URL 时兜底区分证据）。
+                # 与角标/编号（展示序号，会随报告重排）区分开，不能互相替代；两键并存供不同消费方读取。
+                "文章Id": first_value(item, "文章Id", "articleId", "article_id", "docId", "doc_id"),
+                "article_id": first_value(item, "文章Id", "articleId", "article_id", "docId", "doc_id"),
                 "文号": doc_number,
                 "来源": first_value(item, "source", "来源", "publisher", "发布或实施机构"),
                 "发布日期": first_value(item, "date", "发布日期", "time"),
@@ -350,6 +354,41 @@ def to_trace_payload(data: dict) -> tuple[dict, str, str]:
     return payload, title, answer
 
 
+
+CITATION_MAP_RE = re.compile(r'<script type="application/json" id="citation-map">(.*?)</script>', re.S)
+
+
+def write_citation_map(rendered: str, output_html: Path) -> Path | None:
+    """从渲染结果里读内核 `#citation-map`（输入编号 → 报告可见编号）并落盘。
+
+    口径（与公文母版 3.9.19 同实现）：**报告编号一律以内核为准**；本技能不再自算
+    mark→material 当报告编号。缺失/结构异常时只提示、不阻断，也**不自算兜底**（宁缺不错）。
+    """
+    m = CITATION_MAP_RE.search(rendered or "")
+    if not m:
+        print("提示：报告内未找到 #citation-map（内核 <1.0.7？）；编号映射不可用，"
+              "本技能不自算兜底。", file=sys.stderr)
+        return None
+    try:
+        payload = json.loads(m.group(1))
+    except Exception as exc:
+        print(f"提示：#citation-map 解析失败（{exc}）；不阻断生成。", file=sys.stderr)
+        return None
+    mapping = payload.get("map") if isinstance(payload, dict) else None
+    if not isinstance(mapping, dict) or not mapping:
+        print("提示：#citation-map 结构异常（缺 map）；不阻断生成。", file=sys.stderr)
+        return None
+    map_path = INPUT_DIR / f"引用对照_{output_html.stem}_kernel-map.json"
+    map_path.write_text(json.dumps({
+        "source": "kernel#citation-map",
+        "kernel_version": payload.get("kernel_version", ""),
+        "note": payload.get("note", ""),
+        "map": mapping,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[GATE-PASS] citation-map: {len(mapping)} 条映射已落盘 {map_path}（编号口径以内核为准，本技能不再自算）")
+    return map_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="生成产出物 HTML（正文 / 溯源核验报告 / 知识专库 三页）")
     parser.add_argument("input", help="结构化可信溯源 JSON，必须位于 official-docs/input")
@@ -395,6 +434,7 @@ def main() -> None:
                                     snapshot_enabled=SNAPSHOT_ENABLED)
     output_path.write_text(rendered, encoding="utf-8")
     print(f"[GATE-PASS] source_note_html: 产出物 HTML（正文/溯源核验报告/知识专库 三页）已生成: {output_path}")
+    write_citation_map(rendered, output_path)
     # 标记语义边界：本标记只表示"HTML 生成成功（两轨门禁已按提交内容通过）"。
     # 内核 1.0.3 起 self_check 由 require_complete 硬闸把关（缺失/缺项/散文 → exit 15，
     # 根本走不到这里），故下面的兜底提示在当前内核下应不会触发；保留以防配置放宽

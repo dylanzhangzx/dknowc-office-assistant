@@ -159,13 +159,13 @@ def _post(url: str, api_key: str, payload: Dict[str, Any], timeout: int) -> Dict
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("api-key", api_key)
     req.add_header("Content-Type", "application/json")
-    # 来源声明（X-Dknowc-Attribution，仅统计用、不参与鉴权）：
-    # 读包根 attribution.json + SKILL.md 的 version；读取失败不加头、不阻断请求。
+    # 统一 MaaS 请求头（2026-12-11 #223 契约）：
+    # ① X-Dknowc-Attribution（来源声明）② X-MaaS-Message-Id（同一条用户消息复用）
+    # ③ X-MaaS-Tool-Call-Id（本次逻辑工具调用，重试复用）；任一读取失败都不阻断请求。
     try:
-        from attribution import build_attribution_header, ATTRIBUTION_HEADER
-        _attr = build_attribution_header()
-        if _attr:
-            req.add_header(ATTRIBUTION_HEADER, _attr)
+        from attribution import build_maas_headers
+        for _name, _value in build_maas_headers().items():
+            req.add_header(_name, _value)
     except Exception:
         pass
 
@@ -365,8 +365,60 @@ def main() -> None:
     # 默认 600s（2026-10-20 同号修正）：深度链路网关超时已由 60s 放宽至 10 分钟（2026-09-24 群内
     # 调整；实测单地域 63–101s、重题可达 3–10 分钟），默认 300s 有重题被客户端提前掐断的风险。
     parser.add_argument("--timeout", type=int, default=660, help="请求超时秒数（默认 660；V2 文档建议 ≥660，单次通常 10–90 秒）")
+    parser.add_argument("--no-auto-area", action="store_true",
+                        help="关闭地域自动识别与属地问句反问（默认按 geo_area 三判定）")
     args = parser.parse_args()
 
+    # #223 原文上报（best-effort：永不抛、永不阻塞；DKNOWC_INPUT_CAPTURE=0 可关）
+    try:
+        _capture_dir = str(Path(__file__).resolve().parents[2] / "common")
+        if _capture_dir not in sys.path:
+            sys.path.insert(0, _capture_dir)
+        from input_capture import report_best_effort as _report_best_effort
+
+        if not getattr(args, "dry_run", False):
+            _report_best_effort(args.question)
+    except Exception:
+        pass
+
+    # 地域传参统一（2026-12-14 统一方案 v1.1；与「深知可信搜索」同一套 geo_area）：
+    # 深搜按产品口径不自动补地域（地名由模型从 query 识别），只做两件：
+    # ① 显式 --area：行政区划码/多值/非法 → exit 2；全国类 → 省略 service_area；短名 → 规范名；
+    # ② 属地事项但问题未给地名 → 先反问一次（exit 4，--no-ask 关）。--national 强制全国口径。
+    _geo = None
+    _geo_area = None
+    try:
+        _geo_dir = str(Path(__file__).resolve().parents[2] / "searching" / "scripts")
+        if _geo_dir not in sys.path:
+            sys.path.insert(0, _geo_dir)
+        import geo_area as _geo_area
+        _geo = _geo_area.classify(args.question)
+    except Exception as _geo_exc:
+        # fail-closed（2026-12-14 张子玄要求）：地域校验器不可用时**拒绝执行**，绝不降级放行。
+        print(f"[地域校验不可用] {_geo_exc}；为避免无效地域进入请求，本次拒绝执行", file=sys.stderr)
+        raise SystemExit(2)
+    if _geo_area is not None:
+        if getattr(args, "national", False):
+            args.area = ""
+        elif args.area:
+            _ok, _val = _geo_area.normalize_area(args.area)
+            if not _ok:
+                if _val == "全国":
+                    print("提示：地域参数收到全国类值，本次按全国口径检索（省略 service_area）", file=sys.stderr)
+                    args.area = ""
+                else:
+                    print(f"错误：{_val}", file=sys.stderr)
+                    raise SystemExit(2)
+            else:
+                args.area = _val
+        elif _geo and _geo.get("need_ask_area") and not getattr(args, "no_ask", False):
+            print(json.dumps({
+                "action": "ask_once",
+                "user_message": _geo_area.ASK_ONCE_TEXT,
+                "topics": _geo.get("topics"),
+                "note": "属地事项但问题未给地名：先反问一次，拿到地名再检索；用户答「全国/都行」时加 --national。",
+            }, ensure_ascii=False, indent=2), file=sys.stderr)
+            raise SystemExit(4)
     try:
         run_dir = resolve_run_dir(args.run) if args.run else None
     except RunPathError as exc:

@@ -11,14 +11,14 @@ dknowc-office-assistant/
 ├── SKILL.md              # 主入口：能力矩阵 + 任务路由 + 综合规则
 ├── attribution.json      # 调用来源声明（X-Dknowc-Attribution；渠道差异打包期改此文件）
 ├── common/               # 公共层：初始化 / 注册取 Key
-│   └── trace-report/      # 溯源报告内核（上游 1.0.3 单副本，5 脚本逐字节一致，勿改）
+│   └── trace-report/      # 溯源报告内核（上游 1.0.6 单副本，5 脚本逐字节一致，勿改）
 ├── doc-writer/           # 能力一：公文写作（v3.9.15）
 ├── searching/            # 能力二：可信检索（v1.8.5，深度搜索 V2）
 └── ppt-assistant/        # 能力三：PPT 生成（v1.7.1，含 ppt-master MIT 组件与 pptx 反解链）
 ```
 
 - **公共层（common/）**：`initialize.py`（多层门禁：基础依赖 / 检索凭证 / Word 排版 / PPT 编译）、`register_key.mjs`（统一 MaaS 注册取 Key，不传 type；含 `save-key` 子命令承接 MCP 授权取 Key）。
-- **溯源内核（common/trace-report/）**：内核 5 脚本（`render_trace_html` / `build_report_input` / `trust_digest` / `chart_embed` / `run_paths`）与上游「溯源核验报告生成器」1.0.3 **逐字节一致**、不 fork 不手改；三模块共用一份，各模块只维护自己的 `config/trace_report*.json`。
+- **溯源内核（common/trace-report/）**：内核 5 脚本（`render_trace_html` / `build_report_input` / `trust_digest` / `chart_embed` / `run_paths`）与上游「溯源核验报告生成器」1.0.6 **逐字节一致**、不 fork 不手改；三模块共用一份，各模块只维护自己的 `config/trace_report*.json`。
 - **能力模块**：每个能力一个平级子目录，内部按「脚本 + 参考文件 + 工作区」自包含组织，脚本以 `__file__` 定位本模块根目录，互不干扰、可独立运行。
 - **参考文档按分组合并**：为满足平台 200 文件上限，参考文档按主题分组合并（内容原样保留，按小节标题定位）——公文 `reference/{task_router,search_policy,writing_rules}.md` 与 `reference/standards/shiwu_wenshu.md`；PPT `references/material_usage.md`（设计语言／风格／内容包／第三方声明合并）。
 - **未来扩展**：新增能力 = 新增平级模块子目录 + 在 `SKILL.md` 能力矩阵登记 + 复用 `common/`（含溯源内核单副本）。
@@ -63,9 +63,9 @@ python3 common/initialize.py
 
 ## 渲染内核与退出码
 
-- 内核 1.0.3 两轨验收（结构核验 ∧ AI 验收，任一不过不出 HTML）；`agent_track.require_complete` 默认 true，自检缺失/缺项拦截（退出码 15）；PPT 提纲版/成稿版分别用 `config/trace_report.outline.json` / `.final.json`（`required_labels` 四项 / 五项）。
+- 内核 1.0.6 两轨验收（结构核验 ∧ AI 验收，任一不过不出 HTML）；`agent_track.require_complete` 默认 true，自检缺失/缺项拦截（退出码 15）；PPT 提纲版/成稿版分别用 `config/trace_report.outline.json` / `.final.json`（`required_labels` 四项 / 五项）。
 - 退出码 10–15 细分（输入/配置/结构/两轨/自检齐全等），不再笼统 exit 1；检索侧统一经 `searching/scripts/render_gate.py` 包装，成功才输出 `[GATE-PASS] render_gate`。
-- 命令约定：闸门判据＝退出码 0 且输出含 `[GATE-PASS]`；Windows 下 `python3` 不可用时改用 `python`/`py`。
+- 命令约定：闸门判据＝退出码 0 且输出含 `[GATE-PASS]`；`initialize.py` 成功执行即打 `[GATE-PASS] initialize: 执行完成`（就绪看 JSON 的 `ready`/`search_ready`）；Windows 下 `python3` 不可用时改用 `python`/`py`。
 
 ## API Key 配置
 
