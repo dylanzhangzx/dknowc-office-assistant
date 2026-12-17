@@ -19,6 +19,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { randomInt } from "node:crypto";  // S10：凭据类随机数必须 CSPRNG（禁用伪随机）
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -298,12 +299,12 @@ async function postWithBearer(url, apiKey, payload) {
 function genPassword() {
   // 8-32 位，含大写/小写/数字/特殊至少 3 类
   const pools = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#$%^&*"];
-  const pick = (s) => s[Math.floor(Math.random() * s.length)];
+  const pick = (s) => s[randomInt(s.length)];   // S10：CSPRNG（凭据类随机数）
   let chars = pools.map(pick);                       // 每类至少一个
   const all = pools.join("");
   for (let i = 0; i < 8; i++) chars.push(pick(all)); // 补到 12 位
   for (let i = chars.length - 1; i > 0; i--) {       // 洗牌
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = randomInt(i + 1);                   // S10：洗牌同样用 CSPRNG
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join("");
